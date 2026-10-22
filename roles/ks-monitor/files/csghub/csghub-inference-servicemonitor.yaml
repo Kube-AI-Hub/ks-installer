@@ -83,6 +83,53 @@ spec:
       scrapeTimeout: 30s
       honorLabels: true
 ---
+# Colocated prefill/decode: the prefill engine's port is not on any Service.
+#
+# A PD pod runs three listeners: prefill on 8100, decode on 8200, and the
+# routing proxy on 8000. The Service only publishes 8000, so Prometheus sees the
+# decode-side figure alone and the SLA TTFT chart misses prefill entirely.
+#
+# Measured on one cold 700k request (deploy 40, 2026-10-23) -- the per-port
+# counter deltas were:
+#
+#     :8000  1.373 s    :8200  1.373 s    :8100  19.200 s
+#
+# The client waited 21.689 s, i.e. prefill plus the decode-side hop. Two
+# consequences:
+#
+#   * 8000 and 8200 report the SAME numbers -- the proxy forwards decode's
+#     /metrics rather than producing its own. Scraping both would count decode
+#     twice, which is why this monitor adds only 8100.
+#   * Summing both engines is what makes `sum(rate(...{pod=...}))` in
+#     slaMetricSpecs add up to the end-to-end wait, matching what the request log
+#     records. It is only correct as long as exactly one target per engine
+#     reports.
+#
+# targetPort is used rather than port because the container ports are unnamed:
+# the main container declares 8100/8200/8000 without names, so a named-port
+# reference has nothing to resolve against.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: csghub-inference-prefill-engines
+  namespace: spaces
+  labels:
+    app.kubernetes.io/name: csghub-inference-prefill-engines
+    app.kubernetes.io/part-of: csghub
+spec:
+  namespaceSelector:
+    matchNames:
+      - spaces
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: llminferenceservice-workload
+  podMetricsEndpoints:
+    - targetPort: 8100
+      path: /metrics
+      interval: 60s
+      scrapeTimeout: 30s
+      honorLabels: true
+---
 # EG ClusterIP (csghub-llmisvc-gateway) only publishes listener :80.
 # This extra Service exposes the proxy metrics port already open on the pod.
 apiVersion: v1
