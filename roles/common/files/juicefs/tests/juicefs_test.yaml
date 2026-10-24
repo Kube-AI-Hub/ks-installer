@@ -438,6 +438,26 @@ tests:
           path: spec.claimRef.name
           value: public-models
 
+  - it: keeps request bodies inside the cache so the host mount shows them
+    template: static-pv.yaml
+    documentIndex: 2
+    asserts:
+      - equal:
+          path: metadata.name
+          value: kubeaihub-request-log-content
+      - equal:
+          path: spec.csi.volumeAttributes.subPath
+          value: model-cache/request-log-content
+      - equal:
+          path: spec.claimRef.namespace
+          value: csghub
+      - equal:
+          path: spec.claimRef.name
+          value: csghub-request-log-content
+      - equal:
+          path: spec.csi.volumeAttributes.capacity
+          value: "214748364800"
+
   - it: turns the capacity into the byte count the driver wants
     template: static-pv.yaml
     documentIndex: 0

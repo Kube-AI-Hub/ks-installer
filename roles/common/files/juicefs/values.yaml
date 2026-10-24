@@ -275,3 +275,11 @@ staticVolumes:
     claimNamespace: csghub
     claimName: public-models
     capacity: 1Ti
+  kubeaihub-request-log-content:
+    ## Captured inference request/response bodies. They share the model cache
+    ## volume rather than getting one of their own, and sit under model-cache so
+    ## the existing host mount of that directory already shows them.
+    subPath: model-cache/request-log-content
+    claimNamespace: csghub
+    claimName: csghub-request-log-content
+    capacity: 200Gi

@@ -143,3 +143,8 @@ staticVolumes:
     claimNamespace: {{ jf_static.get('publicModelsClaimNamespace', 'csghub') }}
     claimName: {{ jf_static.get('publicModelsClaimName', 'public-models') }}
     capacity: {{ jf_static.get('publicModelsCapacity', '1Ti') }}
+  kubeaihub-request-log-content:
+    subPath: {{ jf_static.get('requestLogContentPath', 'model-cache/request-log-content') }}
+    claimNamespace: {{ jf_static.get('requestLogContentClaimNamespace', 'csghub') }}
+    claimName: {{ jf_static.get('requestLogContentClaimName', 'csghub-request-log-content') }}
+    capacity: {{ jf_static.get('requestLogContentCapacity', '200Gi') }}
