@@ -453,8 +453,19 @@ spec:
     enabled: true         # Enable or disable the KubeSphere Events System.
     # operator:
     #   resources: {}
-    # exporter:
-    #   resources: {}
+    exporter:
+      # 500Mi was not enough: the exporter OOMKilled 44 times on the A100 site,
+      # and while it was down 69,814 event objects piled up in etcd (68%
+      # fragmentation, which broke large list responses such as `helm list`).
+      # A full KubeSphere sync writes one "Synced" event per user, and that site
+      # has 3,281 users, so the burst needs headroom. Steady state is ~60Mi.
+      resources:
+        limits:
+          cpu: 200m
+          memory: 1Gi
+        requests:
+          cpu: 20m
+          memory: 50Mi
     ruler:
       enabled: true
       replicas: 2

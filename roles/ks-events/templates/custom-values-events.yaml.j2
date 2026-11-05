@@ -1,3 +1,16 @@
+{% set _ev = events | default({}, true) %}
+{% set _op = _ev.operator | default({}, true) %}
+{% set _op_res = _op.resources | default({}, true) %}
+{% set _op_lim = _op_res.limits | default({}, true) %}
+{% set _op_req = _op_res.requests | default({}, true) %}
+{% set _ex = _ev.exporter | default({}, true) %}
+{% set _ex_res = _ex.resources | default({}, true) %}
+{% set _ex_lim = _ex_res.limits | default({}, true) %}
+{% set _ex_req = _ex_res.requests | default({}, true) %}
+{% set _ru = _ev.ruler | default({}, true) %}
+{% set _ru_res = _ru.resources | default({}, true) %}
+{% set _ru_lim = _ru_res.limits | default({}, true) %}
+{% set _ru_req = _ru_res.requests | default({}, true) %}
 operator:
   enabled: true
   image:
@@ -35,11 +48,11 @@ operator:
 {% endif %}
   resources:
     limits:
-      cpu: {{ events.operator.resources.limits.cpu | default("200m") }}
-      memory: {{ events.operator.resources.limits.cpu | default("200Mi") }}
+      cpu: {{ _op_lim.cpu | default("200m") }}
+      memory: {{ _op_lim.memory | default("200Mi") }}
     requests:
-      cpu: {{ events.operator.resources.requests.cpu | default("20m") }}
-      memory: {{ events.operator.resources.requests.cpu | default("20Mi") }}
+      cpu: {{ _op_req.cpu | default("20m") }}
+      memory: {{ _op_req.memory | default("20Mi") }}
   volumes:
   - hostPath:
       path: /etc/localtime
@@ -90,11 +103,14 @@ exporter:
 {% endif %}
   resources:
     limits:
-      cpu: {{ events.exporter.resources.limits.cpu | default("200m") }}
-      memory: {{ events.exporter.resources.limits.memory | default("500Mi") }}
+      cpu: {{ _ex_lim.cpu | default("200m") }}
+      {# 500Mi OOMKilled the exporter on the A100 site (44 restarts); a full
+         KubeSphere sync writes one "Synced" event per user and that site has
+         3,281 users, so the burst needs headroom. Steady state is ~60Mi. #}
+      memory: {{ _ex_lim.memory | default("1Gi") }}
     requests:
-      cpu: {{ events.exporter.resources.requests.cpu | default("20m") }}
-      memory: {{ events.exporter.resources.requests.memory | default("50Mi") }}
+      cpu: {{ _ex_req.cpu | default("20m") }}
+      memory: {{ _ex_req.memory | default("50Mi") }}
   volumes:
   - hostPath:
       path: /etc/localtime
@@ -115,12 +131,12 @@ exporter:
     #     path:
 
 ruler:
-{% if events.ruler is defined and events.ruler.enabled == true %}
+{% if _ru.enabled is defined and _ru.enabled == true %}
   enabled: true
 {% else %}
   enabled: false
 {% endif %}
-  replicas: {{ events.ruler.replicas | default(2) }}
+  replicas: {{ _ru.replicas | default(2) }}
   image:
     repository: {{ kube_events_ruler_repo }}
     tag: {{ kube_events_ruler_tag }}
@@ -154,11 +170,11 @@ ruler:
 {% endif %}
   resources:
     limits:
-      cpu: {{ events.ruler.resources.limits.cpu | default("500m") }}
-      memory: {{ events.ruler.resources.limits.memory | default("500Mi") }}
+      cpu: {{ _ru_lim.cpu | default("500m") }}
+      memory: {{ _ru_lim.memory | default("500Mi") }}
     requests:
-      cpu: {{ events.ruler.resources.requests.cpu | default("50m") }}
-      memory: {{ events.ruler.resources.requests.memory | default("50Mi") }}
+      cpu: {{ _ru_req.cpu | default("50m") }}
+      memory: {{ _ru_req.memory | default("50Mi") }}
   volumes:
   - hostPath:
       path: /etc/localtime

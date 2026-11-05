@@ -36,13 +36,20 @@ exporter:
   affinity: {}
   nodeSelector: {}
   tolerations: {}
-  resources: {}
-#    limits:
-#      cpu: 200m
-#      memory: 500Mi
-#    requests:
-#      cpu: 20m
-#      memory: 50Mi
+  ## 500Mi was not enough. The exporter restarted 44 times on the A100 site and
+  ## the last one was OOMKilled (exit 137); while it was down nothing drained the
+  ## event objects, and 69,814 of them piled up in etcd, pushing fragmentation to
+  ## 68% and breaking large list responses (`helm list` returned
+  ## "stream error: INTERNAL_ERROR"). The steady-state footprint is ~60Mi; the
+  ## peak comes from a burst of events (a full KubeSphere sync writes one
+  ## "Synced" event per user, and this site has 3,281 users).
+  resources:
+    limits:
+      cpu: 200m
+      memory: 1Gi
+    requests:
+      cpu: 20m
+      memory: 50Mi
   # Additional volumes on the output Deployment definition.
   volumes: []
   # Additional volumeMounts on the output Deployment definition.
