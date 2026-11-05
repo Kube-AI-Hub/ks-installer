@@ -138,10 +138,13 @@ staticVolumes:
     claimNamespace: {{ jf_static.get('modelCacheClaimNamespace', 'spaces') }}
     claimName: {{ jf_static.get('modelCacheClaimName', 'csghub-model-cache') }}
     capacity: {{ jf_static.get('modelCacheCapacity', '1Ti') }}
-  kubeaihub-public-models:
-    subPath: {{ jf_static.get('publicModelsPath', 'model-cache/public') }}
+  # Only the server's claim is declared. A deploy runs in any namespace, so the
+  # runner creates its own volume and claim pair per namespace rather than the
+  # operator registering one PV per namespace here.
+  kubeaihub-public:
+    subPath: {{ jf_static.get('publicLibraryPath', 'public') }}
     claimNamespace: {{ jf_static.get('publicModelsClaimNamespace', 'csghub') }}
-    claimName: {{ jf_static.get('publicModelsClaimName', 'public-models') }}
+    claimName: {{ jf_static.get('publicLibraryClaimName', 'public') }}
     capacity: {{ jf_static.get('publicModelsCapacity', '1Ti') }}
   kubeaihub-request-log-content:
     subPath: {{ jf_static.get('requestLogContentPath', 'model-cache/request-log-content') }}

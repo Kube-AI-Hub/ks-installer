@@ -59,14 +59,14 @@ FUSE_CONF="/etc/fuse.conf"
 STORAGE_CLASS="juicefs-shared"
 NAMESPACE=""
 SECRET_NAME=""
-# Which volume to expose. The CSI driver gives every PersistentVolume its own
-# directory inside the JuiceFS filesystem, named after the PV, so mounting the
-# filesystem root would show UUIDs instead of models. Point this at the claim the
-# platform caches models in and the subdirectory is resolved from the bound
-# volume, which is how <mount-path>/admin/Qwen3.5-2B becomes the path.
-# Use "none" to mount the filesystem root.
-PVC="spaces/csghub-model-cache"
-MOUNT_PATH="/data1/kube-ai-hub/models"
+# Which volume to expose. "none" mounts the JuiceFS filesystem root, which is
+# what the public library needs: its content is `public/` while the model cache
+# is `model-cache/`, and both have to be visible from one mount so an operator
+# can move a directory between them. Point this at a claim instead and only that
+# claim's directory appears, which is how <mount-path>/admin/Qwen3.5-2B worked
+# when the platform cached models in a claim of its own.
+PVC="none"
+MOUNT_PATH="/data/kube-ai-hub/shared"
 CACHE_DIR="/data1/juicefs-cache"
 IMAGE=""
 
@@ -114,18 +114,17 @@ across reboots with a systemd unit.
 
 Options:
   --mount-path <dir>        Where to mount the volume on the host
-                            (default /data1/kube-ai-hub/models).
+                            (default /data/kube-ai-hub/shared).
   --cache-dir <dir>         Node local block cache. Point it at the same
                             directory the cluster uses so a file the cluster
                             already read is served from local disk instead of
                             being fetched again (default /data1/juicefs-cache).
   --storage-class <name>    StorageClass whose CSI parameters name the volume
                             Secret (default juicefs-shared).
-  --pvc <ns>/<name>         Expose this claim's directory as the mount root, so
-                            the mount shows models rather than PersistentVolume
-                            names (default spaces/csghub-model-cache, the claim
-                            the platform caches models in). Pass "none" to mount
-                            the whole filesystem.
+  --pvc <ns>/<name>         Expose this claim's directory as the mount root.
+                            Defaults to "none": the whole filesystem, so both
+                            `public/` (the library) and `model-cache/` (the
+                            model cache) are visible under one mount.
   --secret <name>           Volume Secret, if it is not the one the
                             StorageClass points at.
   --namespace <ns>          Namespace of the volume Secret, overriding the one
@@ -592,8 +591,8 @@ install_mount() {
   while [ "$waited" -lt 60 ]; do
     if mountpoint -q "$MOUNT_PATH"; then
       log "== mounted at ${MOUNT_PATH}"
-      log "   models live under ${MOUNT_PATH}/<namespace>/<name>, for example"
-      log "   ${MOUNT_PATH}/admin/Qwen3.5-2B"
+      log "   the public library is ${MOUNT_PATH}/public/<type>/<name>"
+      log "   the model cache is ${MOUNT_PATH}/model-cache"
       log "   logs: journalctl -u ${UNIT_NAME} -f"
       return 0
     fi
