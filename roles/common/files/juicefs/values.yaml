@@ -113,6 +113,23 @@ node:
   ## must therefore exist on every node that can run a workload. The driver
   ## creates it, but it cannot create the filesystem: point this at the disk with
   ## room, not at the root disk.
+  ##
+  ## WARNING - keep mountOptions identical across the StorageClass and every PV.
+  ## The CSI driver derives `juicefs-hash` from them and reuses a mount pod only
+  ## when the hash matches. With STORAGE_CLASS_SHARE_MOUNT there is meant to be
+  ## exactly one mount pod per node, but differing options produce one pod per
+  ## hash, all binding 0.0.0.0:9567 - the first wins and the rest log
+  ## "bind: address already in use" and never expose metrics. Editing cacheDir,
+  ## cacheSize or the S3 access key changes the hash, so a value change here
+  ## silently creates another pod per node instead of replacing the old one.
+  ##
+  ## The A100 cluster hit this: 113 PVs carried cache-dir=/data/kubeaihub/...
+  ## plus cache-size=200G while the StorageClass and 4 static PVs used
+  ## cache-dir=/data/juicefs-cache with no cache-size, so a100-04 and a100-64
+  ## each ran two mount pods and neither could bind the metrics port. When
+  ## changing any of these values, patch the existing PVs to match (mountOptions
+  ## is mutable) and then delete the mount pods so exactly one is recreated per
+  ## node.
   cacheDir: /data/juicefs-cache
   ## Upper bound on cached blocks. Empty keeps the JuiceFS default of 100G.
   ##
