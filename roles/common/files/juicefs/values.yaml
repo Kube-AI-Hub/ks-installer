@@ -230,6 +230,12 @@ driverOptions:
   ## A Secret with additionalScrapeConfigs rather than a PodMonitor: the mount
   ## pods use hostNetwork and declare no container ports, so a PodMonitor's port
   ## selector matches nothing. See templates/mount-monitor.yaml.
+  ##
+  ## Turning this off deletes the Secret, but the scrape hook has already written
+  ## an additionalScrapeConfigs reference into the Prometheus CR, and that
+  ## reference is not removed. prometheus-operator then fails every config sync
+  ## ("secret ... could not be found"), which silently blanks ALL monitoring
+  ## panels. Set this false only together with clearing that field on the CR.
   podMonitor: true
   ## Namespace of the Prometheus that reads the scrape config. Prometheus only
   ## loads additionalScrapeConfigs from its own namespace, so the Secret has to be

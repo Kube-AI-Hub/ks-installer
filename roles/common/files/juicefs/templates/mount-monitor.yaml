@@ -14,6 +14,14 @@
 #
 # Values: storageNodes is a list of node IPs, metricsPort the client's port (it
 # must match driverOptions.metricsAddr, which is what makes the client listen).
+#
+# This is a regular chart resource, not a hook: the Prometheus CR keeps
+# `additionalScrapeConfigs` pointing at it for good, so the Secret has to outlive
+# any single install or upgrade. It used to be written only by the scrape hook,
+# which deletes itself on success (hook-succeeded) - once the hook was gone the
+# Secret was unmanaged, and a later upgrade dropped it while the reference stayed.
+# prometheus-operator then failed every config sync with "secret ... could not be
+# found", which silently blanked *all* Grafana/console panels, not just JuiceFS.
 {{- if and .Values.driverOptions.podMonitor .Values.driverOptions.metricsAddr }}
 apiVersion: v1
 kind: Secret

@@ -1,0 +1,94 @@
+# A100 site (sagesuite-demo / a100-04 / a100-64) overlay for the juicefs chart.
+#
+#   helm upgrade --install juicefs roles/common/files/juicefs \
+#     -n kubesphere-system -f deploy/sites/a100-juicefs-values.yaml
+#
+# This file exists because the A100 release was installed from values that lived
+# only in the Helm release. That is how `driverOptions.podMonitor` drifted to
+# false while the Prometheus CR kept pointing at the scrape Secret: with the
+# flag off the chart renders no Secret, so an upgrade deleted it, and
+# prometheus-operator then failed every config sync with
+# "secret juicefs-metrics-scrape could not be found" - which blanked every
+# Grafana/console panel on the cluster, not just the JuiceFS ones.
+#
+# Keep `podMonitor: true` and a populated `storageNodes`. The scrape config is
+# the only way Prometheus can see the mount pods (they use hostNetwork and
+# declare no container ports, so a PodMonitor matches nothing).
+
+imageRegistry: watering-ai-registry.cn-shanghai.cr.aliyuncs.com/kube-ai-hub
+
+image:
+  repository: juicedata/juicefs-csi-driver
+  tag: v0.27.0
+
+kubectlImage:
+  repository: kubectl
+  tag: v1.33.4-kah
+
+mountImage:
+  registry: watering-ai-registry.cn-shanghai.cr.aliyuncs.com/kube-ai-hub
+  repository: juicedata/mount
+  tag: ce-v1.2.0
+
+sidecars:
+  livenessProbe:
+    registry: dockerhub.kubekey.local/kube-ai-hub
+    repository: registry.k8s.io/sig-storage/livenessprobe
+    tag: v2.14.0
+  nodeDriverRegistrar:
+    registry: dockerhub.kubekey.local/kube-ai-hub
+    repository: registry.k8s.io/sig-storage/csi-node-driver-registrar
+    tag: v2.12.0
+  provisioner:
+    registry: dockerhub.kubekey.local/kube-ai-hub
+    repository: registry.k8s.io/sig-storage/csi-provisioner
+    tag: v5.1.0
+  resizer:
+    registry: dockerhub.kubekey.local/kube-ai-hub
+    repository: registry.k8s.io/sig-storage/csi-resizer
+    tag: v1.12.0
+
+driverOptions:
+  logLevel: 5
+  mountPod: true
+  mountPodCpu: "8"
+  mountPodMemory: 16Gi
+  # Stage writes in the local cache; the object store ingests slowly.
+  mountOptions:
+    - writeback
+  # Prometheus endpoint of the mount pod.
+  metricsAddr: "0.0.0.0:9567"
+  # Renders the scrape Secret AND the hook that points Prometheus at it.
+  podMonitor: true
+  monitoringNamespace: kubesphere-monitoring-system
+
+# Node-local block cache. Must exceed the largest model.
+common:
+  juicefs:
+    node:
+      cacheDir: /data/kube-ai-hub/juicefs-cache
+      cacheSize: "200G"
+      prefetch: 8
+      bufferSize: "2048"
+      verifyCacheChecksum: none
+      freeSpaceRatio: "0.1"
+
+# Scrape targets for the mount pod metrics: one mount pod per storage node,
+# listening in that node's network namespace. These are the A100 node internal
+# IPs - update them if the nodes are renumbered.
+storageNodes:
+  - 172.26.1.44   # sagesuite-demo
+  - 172.28.4.4    # a100-04
+  - 172.28.4.64   # a100-64
+
+staticVolumes:
+  kubeaihub-model-cache:
+    capacity: 1Ti
+    claimName: csghub-model-cache
+    claimNamespace: spaces
+    subPath: model-cache
+  kubeaihub-public:
+    capacity: 1Ti
+    claimName: public
+    claimNamespace: csghub
+    subPath: model-cache/public

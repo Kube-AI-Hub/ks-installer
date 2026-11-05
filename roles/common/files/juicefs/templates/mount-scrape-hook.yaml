@@ -15,6 +15,12 @@
 # managed by KubeSphere's monitoring stack, not by this repository, and a merge
 # keeps the rest of its spec (retention, resources, storage) untouched. Re-running
 # is idempotent.
+#
+# This hook is NOT what makes the Secret exist - mount-monitor.yaml renders it as
+# a regular chart resource. The hook only maintains the CR reference. Do not move
+# the Secret back in here: hook-delete-policy deletes a hook's resources after it
+# succeeds, so a Secret created here ends up unmanaged, and the next upgrade
+# removes it while the CR keeps pointing at it.
 {{- if and .Values.driverOptions.podMonitor .Values.driverOptions.metricsAddr }}
 apiVersion: batch/v1
 kind: Job
