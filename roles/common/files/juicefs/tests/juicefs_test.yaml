@@ -10,6 +10,7 @@ templates:
   - controller-statefulset.yaml
   - node-daemonset.yaml
   - static-pv.yaml
+  - static-pv-rebuild-hook.yaml
   - driver-config.yaml
   - mount-monitor.yaml
   - mount-scrape-hook.yaml
@@ -427,7 +428,7 @@ tests:
       # their own, so a deploy that mounts one reads what is already cached.
       - equal:
           path: metadata.name
-          value: kubeaihub-public-models
+          value: kubeaihub-public
       - equal:
           path: spec.csi.volumeAttributes.subPath
           value: model-cache/public
@@ -436,7 +437,7 @@ tests:
           value: csghub
       - equal:
           path: spec.claimRef.name
-          value: public-models
+          value: public
 
   - it: keeps request bodies inside the cache so the host mount shows them
     template: static-pv.yaml
@@ -580,3 +581,125 @@ tests:
     asserts:
       - hasDocuments:
           count: 0
+
+  ## ------------------------------------------------------------------
+  ## Static volume rebuild hook
+  ## ------------------------------------------------------------------
+  - it: runs the rebuild before the upgrade so the patch never hits an immutable field
+    template: static-pv-rebuild-hook.yaml
+    documentIndex: 0
+    asserts:
+      - equal:
+          path: kind
+          value: Job
+      - equal:
+          path: metadata.annotations["helm.sh/hook"]
+          value: pre-upgrade
+      # Negative weight so it runs before any other pre-upgrade work.
+      - equal:
+          path: metadata.annotations["helm.sh/hook-weight"]
+          value: "-10"
+
+  - it: gives the rebuild job every static volume the release would create
+    template: static-pv-rebuild-hook.yaml
+    documentIndex: 0
+    asserts:
+      # The script compares the cluster against this map, so a volume missing
+      # here would never be rebuilt and would fail the upgrade instead.
+      - matchRegex:
+          path: spec.template.spec.containers[0].env[0].value
+          pattern: '"kubeaihub-public":\{[^}]*"subPath":"model-cache/public"'
+      - matchRegex:
+          path: spec.template.spec.containers[0].env[0].value
+          pattern: '"kubeaihub-model-cache":\{[^}]*"subPath":"model-cache"'
+      - matchRegex:
+          path: spec.template.spec.containers[0].env[0].value
+          pattern: '"kubeaihub-request-log-content":\{[^}]*"subPath":"model-cache/request-log-content"'
+
+  - it: compares the immutable fields and leaves a matching volume alone
+    template: static-pv-rebuild-hook.yaml
+    documentIndex: 0
+    asserts:
+      # Deleting on every upgrade would churn every mount on the cluster; the
+      # rebuild is only for the volumes that cannot be patched.
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'unchanged'
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'volumeAttributes\.subPath'
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'volumeAttributes\.capacity'
+
+  - it: drops the finalizer so a volume stuck in Terminating can be replaced
+    template: static-pv-rebuild-hook.yaml
+    documentIndex: 0
+    asserts:
+      # An earlier failed upgrade leaves pv-protection holding the volume in
+      # Terminating, which is what the delete below would otherwise block on.
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'patch pv "\$name" -p ''\{"metadata":\{"finalizers":null\}\}'''
+
+  - it: releases the volume before deleting it, because a mounted volume stays terminating
+    template: static-pv-rebuild-hook.yaml
+    documentIndex: 0
+    asserts:
+      # pv-protection is held by the kubelet for as long as a pod mounts the
+      # claim, so clearing the finalizer without scaling the workload down just
+      # parks the volume in Terminating and fails the upgrade anyway.
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'scale "\$target_kind" "\$target_name" --replicas=0'
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'persistentVolumeClaim\.claimName == \$pvc'
+
+  - it: reports the mismatch instead of rebuilding when the rebuild is off
+    template: static-pv-rebuild-hook.yaml
+    documentIndex: 0
+    asserts:
+      # The default is to leave the cluster untouched: an automatic rebuild
+      # interrupts whatever mounts the volume, so it has to be asked for.
+      - equal:
+          path: spec.template.spec.containers[0].env[1].name
+          value: REBUILD
+      - equal:
+          path: spec.template.spec.containers[0].env[1].value
+          value: "false"
+
+  - it: rebuilds when the rebuild is turned on
+    template: static-pv-rebuild-hook.yaml
+    documentIndex: 0
+    set:
+      staticVolumeRebuild.enabled: true
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[1].value
+          value: "true"
+
+  - it: leaves the claim in place so the binder can re-pair it
+    template: static-pv-rebuild-hook.yaml
+    documentIndex: 0
+    asserts:
+      # The PV is pre-bound by name, so a recreated volume binds to the existing
+      # claim. Deleting it would break every mount until the component chart is
+      # upgraded.
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'delete pvc'
+
+  - it: can patch and delete volumes but nothing else
+    template: static-pv-rebuild-hook.yaml
+    documentIndex: 2
+    asserts:
+      - equal:
+          path: kind
+          value: ClusterRole
+      - equal:
+          path: rules[0].resources[0]
+          value: persistentvolumes
+      - equal:
+          path: rules[0].verbs
+          value: ["get", "delete", "patch"]

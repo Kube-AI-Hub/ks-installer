@@ -290,13 +290,19 @@ staticVolumes:
     claimNamespace: spaces
     claimName: csghub-model-cache
     capacity: 1Ti
-  kubeaihub-public-models:
+  kubeaihub-public:
     ## The directory models are uploaded to for the public library. It is a
     ## subdirectory of the cache on purpose: a public model is already in the
     ## cache when a deploy mounts it, so nothing has to copy it.
+    ##
+    ## One volume serves both the server (namespace csghub) and a deploy
+    ## (namespace spaces) - each through the claim it can mount - so this name is
+    ## the single contract for the public library. It was once declared twice,
+    ## as kubeaihub-public and kubeaihub-public-models over the same directory,
+    ## which left a second volume that nothing ever bound.
     subPath: model-cache/public
     claimNamespace: csghub
-    claimName: public-models
+    claimName: public
     capacity: 1Ti
   kubeaihub-request-log-content:
     ## Captured inference request/response bodies. They share the model cache
@@ -306,3 +312,24 @@ staticVolumes:
     claimNamespace: csghub
     claimName: csghub-request-log-content
     capacity: 200Gi
+
+## What to do when a static volume's immutable fields changed.
+##
+## spec.csi on a PersistentVolume cannot be patched: changing subPath, capacity
+## or the StorageClass of a declared volume makes `helm upgrade` fail, and leaves
+## the volume stuck in Terminating with every pod mounting it reading
+## "transport endpoint is not connected".
+##
+## The pre-upgrade hook compares the cluster against the rendered values. With
+## enabled=false it only reports the mismatch and fails the upgrade, which is the
+## safe default: nothing is touched and the operator decides. With enabled=true
+## it replaces those volumes itself - scaling down the workloads that mount them
+## first, because pv-protection keeps a mounted volume in Terminating - and
+## scales them back up. The data is not affected either way: the volumes are
+## Retain and JuiceFS keeps the directory named by subPath.
+staticVolumeRebuild:
+  enabled: false
+  ## How long to wait for the pods mounting a volume to disappear before giving
+  ## up. A pod that ignores termination longer than this fails the upgrade
+  ## instead of being killed.
+  timeoutSeconds: 180

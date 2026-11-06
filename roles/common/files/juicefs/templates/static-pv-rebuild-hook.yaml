@@ -1,0 +1,301 @@
+# Copyright 2026 Kube AI Hub.
+#
+# Rebuilds a static volume whose immutable fields changed.
+#
+# spec.csi on a PersistentVolume is immutable: subPath, volumeHandle and the
+# capacity attribute cannot be patched after creation. A values change to any of
+# them therefore makes `helm upgrade` fail with
+#
+#   spec.persistentvolumesource: Forbidden: ... is immutable after creation
+#
+# and leaves the volume in a worse state than the failed upgrade: the API server
+# has already stamped a deletionTimestamp on it, the claim still references it so
+# pv-protection keeps it in Terminating forever, and the CSI driver tears down
+# the FUSE session. Every pod mounting it then reads
+# "transport endpoint is not connected" until the volume is deleted by hand and
+# rebuilt.
+#
+# So the rebuild happens here, before Helm tries to patch the volume. The hook
+# deletes only the volumes whose immutable fields differ from what the release
+# renders; a volume that matches is left alone, which is the normal case.
+#
+# Deleting a PV does not touch the data: the volumes are Retain and JuiceFS keeps
+# the directory named by subPath. What is recreated is the Kubernetes object.
+#
+# The order matters, and it is the part that a naive `kubectl delete pv` gets
+# wrong. While any pod mounts the claim, the kubelet keeps pv-protection on the
+# volume: clearing the finalizer works for a second and is then put straight
+# back, so the delete hangs in Terminating and the upgrade fails anyway. The
+# workloads have to let go first, which is why the script scales down every
+# workload that mounts the claim and waits for its pods to disappear before it
+# touches the volume.
+#
+# Scaling down interrupts those workloads. That is acceptable here because it is
+# exactly what the alternative does - a volume stuck in Terminating breaks every
+# mount on the node until an operator fixes it by hand - but it is why this is
+# opt-in: with staticVolumeRebuild.enabled=false the hook only reports the
+# mismatch and fails the upgrade, leaving the cluster untouched.
+{{- $volumes := .Values.staticVolumes | default dict }}
+{{- if $volumes }}
+{{- $rebuild := .Values.staticVolumeRebuild | default dict }}
+{{- $enabled := dig "enabled" false $rebuild }}
+{{- $timeout := dig "timeoutSeconds" 180 $rebuild }}
+{{- /*
+  The release's own view of every static volume, so the script compares the
+  cluster against what this upgrade would create rather than against a copy of
+  the rules kept in the script.
+*/ -}}
+{{- $desired := dict }}
+{{- $storageClass := .Values.storageClass.name }}
+{{- range $name, $volume := $volumes }}
+{{- $_ := set $desired $name (dict
+      "subPath" (required (printf "staticVolumes.%s.subPath is required: the directory inside the JuiceFS filesystem" $name) $volume.subPath)
+      "capacity" (include "juicefs.capacityBytes" ($volume.capacity | default "1Ti"))
+      "storageClass" $storageClass
+      "claimNamespace" (required (printf "staticVolumes.%s.claimNamespace is required" $name) $volume.claimNamespace)
+      "claimName" (required (printf "staticVolumes.%s.claimName is required" $name) $volume.claimName)) }}
+{{- end }}
+{{- $desiredJSON := $desired | toJson }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "juicefs.fullname" . }}-pv-rebuild
+  namespace: {{ include "juicefs.namespace" . }}
+  labels:
+    {{- include "juicefs.labels" . | nindent 4 }}
+  annotations:
+    # Before every upgrade, because this is the only point at which the volume
+    # can still be replaced cleanly: once Helm starts patching, the failure has
+    # already happened.
+    helm.sh/hook: pre-upgrade
+    helm.sh/hook-weight: "-10"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata:
+      labels:
+        {{- include "juicefs.labels" . | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ include "juicefs.fullname" . }}-pv-rebuild
+      containers:
+        - name: rebuild
+          image: {{ include "juicefs.imageRef" (dict "ctx" . "image" .Values.kubectlImage) }}
+          imagePullPolicy: {{ .Values.kubectlImage.pullPolicy }}
+          env:
+            - name: DESIRED
+              value: {{ $desiredJSON | quote }}
+            - name: REBUILD
+              value: {{ $enabled | quote }}
+            - name: TIMEOUT_SECONDS
+              value: {{ $timeout | quote }}
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -eu
+
+              # Workloads that mount a claim, as "namespace/kind/name". Deleting
+              # the pod alone would only get it recreated, so the workload is
+              # scaled down and back up around the rebuild.
+              workloads_for() {
+                ns=$1
+                pvc=$2
+                kubectl -n "$ns" get pods -o json |
+                  jq -r --arg pvc "$pvc" '
+                    .items[]
+                    | select(any(.spec.volumes[]?; .persistentVolumeClaim.claimName == $pvc))
+                    | .metadata.ownerReferences[]?
+                    | select(.kind == "ReplicaSet" or .kind == "StatefulSet" or .kind == "DaemonSet")
+                    | "\(.kind)/\(.name)"' | sort -u
+              }
+
+              # A ReplicaSet is owned by a Deployment; scaling the Deployment is
+              # what survives the pod being recreated with a new template hash.
+              deployment_for() {
+                ns=$1
+                rs=$2
+                kubectl -n "$ns" get rs "$rs" -o json 2>/dev/null |
+                  jq -r '.metadata.ownerReferences[]? | select(.kind == "Deployment") | .name'
+              }
+
+              mismatches=0
+              for name in $(echo "$DESIRED" | jq -r 'keys[]'); do
+                want_sub_path=$(echo "$DESIRED" | jq -r --arg n "$name" '.[$n].subPath')
+                want_capacity=$(echo "$DESIRED" | jq -r --arg n "$name" '.[$n].capacity')
+                want_class=$(echo "$DESIRED" | jq -r --arg n "$name" '.[$n].storageClass')
+                claim_ns=$(echo "$DESIRED" | jq -r --arg n "$name" '.[$n].claimNamespace')
+                claim_name=$(echo "$DESIRED" | jq -r --arg n "$name" '.[$n].claimName')
+
+                if ! kubectl get pv "$name" >/dev/null 2>&1; then
+                  echo "$name: absent, the release will create it"
+                  continue
+                fi
+
+                # Only the unpatched fields decide this. Everything else Helm
+                # updates in place, and replacing a volume for a label change
+                # would churn every mount on the cluster.
+                changed=$(kubectl get pv "$name" -o json | jq -r \
+                  --arg subPath "$want_sub_path" \
+                  --arg capacity "$want_capacity" \
+                  --arg class "$want_class" '
+                    [
+                      (if (.spec.csi.volumeAttributes.subPath // "") != $subPath
+                        then "subPath=\(.spec.csi.volumeAttributes.subPath // "<none>") want \($subPath)" else empty end),
+                      (if (.spec.csi.volumeAttributes.capacity // "") != $capacity
+                        then "capacity=\(.spec.csi.volumeAttributes.capacity // "<none>") want \($capacity)" else empty end),
+                      (if (.spec.storageClassName // "") != $class
+                        then "storageClassName=\(.spec.storageClassName // "<none>") want \($class)" else empty end)
+                    ] | join("; ")')
+
+                if [ -z "$changed" ]; then
+                  echo "$name: unchanged"
+                  continue
+                fi
+
+                mismatches=$((mismatches + 1))
+
+                if [ "$REBUILD" != "true" ]; then
+                  echo "$name: immutable field changed ($changed)" >&2
+                  continue
+                fi
+
+                echo "$name: rebuilding ($changed)"
+
+                # Let go of the volume first. pv-protection is held by the
+                # kubelet for as long as a pod mounts the claim, so deleting the
+                # volume before the pods are gone just parks it in Terminating.
+                for wl in $(workloads_for "$claim_ns" "$claim_name"); do
+                  kind=${wl%%/*}
+                  wname=${wl#*/}
+                  target_kind=$kind
+                  target_name=$wname
+                  if [ "$kind" = "ReplicaSet" ]; then
+                    if dep=$(deployment_for "$claim_ns" "$wname") && [ -n "$dep" ]; then
+                      target_kind=Deployment
+                      target_name=$dep
+                    fi
+                  fi
+                  echo "  scaling down $target_kind/$target_name"
+                  kubectl -n "$claim_ns" scale "$target_kind" "$target_name" --replicas=0 >/dev/null 2>&1 || true
+                  # Remembered with its namespace: the next volume may live in
+                  # another one, and the restore has to scale the right object.
+                  scaled="$scaled $claim_ns/$target_kind/$target_name"
+                done
+
+                # The pods have to be gone before the finalizer will stay off.
+                waited=0
+                while [ "$waited" -lt "$TIMEOUT_SECONDS" ]; do
+                  remaining=$(kubectl -n "$claim_ns" get pods -o json |
+                    jq -r --arg pvc "$claim_name" \
+                      '[.items[] | select(any(.spec.volumes[]?; .persistentVolumeClaim.claimName == $pvc))] | length')
+                  [ "$remaining" = "0" ] && break
+                  sleep 2
+                  waited=$((waited + 2))
+                done
+                if [ "$remaining" != "0" ]; then
+                  echo "$name: $remaining pod(s) still mount $claim_ns/$claim_name after ${TIMEOUT_SECONDS}s; scale them down by hand and retry" >&2
+                  exit 1
+                fi
+
+                # Clearing the finalizer is still needed for a volume already
+                # stuck in Terminating from an earlier failed upgrade.
+                kubectl patch pv "$name" -p '{"metadata":{"finalizers":null}}' --type=merge >/dev/null 2>&1 || true
+                kubectl delete pv "$name" --ignore-not-found --wait=false >/dev/null
+
+                # The replacement cannot be created while the old object is
+                # still terminating.
+                for _ in $(seq 1 60); do
+                  kubectl get pv "$name" >/dev/null 2>&1 || break
+                  sleep 1
+                done
+                if kubectl get pv "$name" >/dev/null 2>&1; then
+                  echo "$name: still present after 60s; remove it by hand before upgrading" >&2
+                  exit 1
+                fi
+
+                echo "$name: deleted, the release will recreate it and the binder will re-pair $claim_ns/$claim_name"
+              done
+
+              # Bring the workloads back. This runs before the upgrade, so they
+              # restart against the old volume; the upgrade then replaces the
+              # volume and the next rollout picks up the new one. Leaving them at
+              # zero would turn a storage fix into an outage.
+              if [ "$REBUILD" = "true" ] && [ -n "${scaled:-}" ]; then
+                for entry in $scaled; do
+                  ns=${entry%%/*}
+                  rest=${entry#*/}
+                  kind=${rest%%/*}
+                  wname=${rest#*/}
+                  echo "  scaling up $kind/$wname in $ns"
+                  kubectl -n "$ns" scale "$kind" "$wname" --replicas=1 >/dev/null 2>&1 || true
+                done
+              fi
+
+              if [ "$mismatches" -gt 0 ] && [ "$REBUILD" != "true" ]; then
+                echo "staticVolumeRebuild.enabled is false and $mismatches volume(s) need rebuilding; set it to true (this briefly stops the workloads that mount them) or delete the volumes by hand" >&2
+                exit 1
+              fi
+
+              echo "static volumes checked"
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "juicefs.fullname" . }}-pv-rebuild
+  namespace: {{ include "juicefs.namespace" . }}
+  labels:
+    {{- include "juicefs.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-upgrade
+    helm.sh/hook-weight: "-15"
+    helm.sh/hook-delete-policy: before-hook-creation
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "juicefs.fullname" . }}-pv-rebuild
+  labels:
+    {{- include "juicefs.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-upgrade
+    helm.sh/hook-weight: "-15"
+    helm.sh/hook-delete-policy: before-hook-creation
+rules:
+  # delete is the point; get is how the script decides whether to.
+  - apiGroups: [""]
+    resources: ["persistentvolumes"]
+    verbs: ["get", "delete", "patch"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+  # Scaling down the workloads that hold the volume is what releases the
+  # finalizer; without it the delete parks the volume in Terminating.
+  - apiGroups: ["apps"]
+    resources: ["deployments", "replicasets", "statefulsets", "daemonsets"]
+    verbs: ["get", "list", "patch", "update"]
+  - apiGroups: ["apps"]
+    resources: ["deployments/scale", "replicasets/scale", "statefulsets/scale"]
+    verbs: ["get", "patch", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "juicefs.fullname" . }}-pv-rebuild
+  labels:
+    {{- include "juicefs.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-upgrade
+    helm.sh/hook-weight: "-15"
+    helm.sh/hook-delete-policy: before-hook-creation
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "juicefs.fullname" . }}-pv-rebuild
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "juicefs.fullname" . }}-pv-rebuild
+    namespace: {{ include "juicefs.namespace" . }}
+{{- end }}
