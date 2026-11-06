@@ -1,0 +1,21 @@
+# Copyright 2026 Kube AI Hub.
+#
+# Runs the etcd defrag check daily. See etcd-defrag.service for why this exists
+# and etcd-defrag.sh for the decision the run makes.
+#
+# 03:30 rather than exactly 03:00: the etcd snapshot backup runs every half hour
+# on the same hosts, and a defrag during a snapshot save would slow both.
+[Unit]
+Description=Daily etcd defrag check
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+# A host that was off at 03:30 runs the check on the next boot rather than
+# skipping the day entirely.
+Persistent=true
+# Spread the start over a few minutes: on a multi-node cluster every member runs
+# this timer, and defragmenting all of them at once pauses the whole cluster.
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target

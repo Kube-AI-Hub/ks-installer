@@ -1,0 +1,97 @@
+---
+# Periodic etcd defrag on the control plane hosts.
+#
+# etcd compacts automatically but never defrags: compaction marks old revisions
+# deleted inside the bbolt file, and only a defrag rewrites the file and returns
+# that space to the filesystem. A cluster that once wrote a burst - an event
+# storm, a mass reconcile - therefore keeps a database that is mostly holes, and
+# the quota is consumed by space nothing is using.
+#
+# etcd runs as a host process on these clusters, not a pod, so this installs a
+# systemd timer on every control plane node rather than a Kubernetes CronJob. The
+# timer runs daily and the script decides whether to act, so a compact database
+# only produces a log line.
+#
+# The defrag pauses writes for a second or two. On a multi-node cluster each
+# member runs its own timer with a randomised delay so they do not all pause at
+# once.
+
+- name: KubeAIHub | Checking for the etcd client on control plane nodes
+  shell: >
+    command -v {{ etcdctl_path | default('/usr/local/bin/etcdctl') }}
+  register: etcdctl_check
+  changed_when: false
+  failed_when: false
+  when:
+    - inventory_hostname in groups['kube_control_plane'] | default([])
+
+# No etcdctl means this host does not run etcd (a worker, or a cluster that uses
+# an external etcd). Skipping rather than failing keeps the role usable on both.
+- name: KubeAIHub | Installing the etcd defrag script
+  copy:
+    src: "etcd-defrag/etcd-defrag.sh"
+    dest: "{{ bin_dir }}/kube-scripts/etcd-defrag.sh"
+    mode: "0755"
+  when:
+    - inventory_hostname in groups['kube_control_plane'] | default([])
+    - etcdctl_check.rc | default(1) == 0
+
+- name: KubeAIHub | Installing the etcd defrag service
+  template:
+    src: "etcd-defrag/etcd-defrag.service.j2"
+    dest: /etc/systemd/system/etcd-defrag.service
+    mode: "0644"
+  when:
+    - inventory_hostname in groups['kube_control_plane'] | default([])
+    - etcdctl_check.rc | default(1) == 0
+
+- name: KubeAIHub | Installing the etcd defrag timer
+  copy:
+    src: "etcd-defrag/etcd-defrag.timer"
+    dest: /etc/systemd/system/etcd-defrag.timer
+    mode: "0644"
+  when:
+    - inventory_hostname in groups['kube_control_plane'] | default([])
+    - etcdctl_check.rc | default(1) == 0
+
+- name: KubeAIHub | Enabling the etcd defrag timer
+  systemd:
+    name: etcd-defrag.timer
+    enabled: true
+    state: started
+    daemon_reload: true
+  when:
+    - inventory_hostname in groups['kube_control_plane'] | default([])
+    - etcdctl_check.rc | default(1) == 0
+
+# Report the current state rather than defragmenting during an install: the first
+# run is left to the timer so an install never pauses etcd.
+- name: KubeAIHub | Reporting etcd fragmentation
+  shell: >
+    {{ etcdctl_path | default('/usr/local/bin/etcdctl') }}
+    --endpoints={{ etcd_endpoints | default('https://127.0.0.1:2379') }}
+    --cacert={{ etcd_cacert | default('/etc/kubernetes/pki/etcd/ca.crt') }}
+    --cert={{ etcd_cert | default('/etc/kubernetes/pki/etcd/client.crt') }}
+    --key={{ etcd_key | default('/etc/kubernetes/pki/etcd/client.key') }}
+    endpoint status --write-out=json
+  register: etcd_status
+  changed_when: false
+  failed_when: false
+  when:
+    - inventory_hostname in groups['kube_control_plane'] | default([])
+    - etcdctl_check.rc | default(1) == 0
+
+- name: KubeAIHub | Showing etcd fragmentation
+  debug:
+    msg: >-
+      etcd db {{ (etcd_status.stdout | from_json)[0].Status.dbSize | int // 1048576 }}MB allocated,
+      {{ (etcd_status.stdout | from_json)[0].Status.dbSizeInUse | int // 1048576 }}MB in use
+      ({{ (((etcd_status.stdout | from_json)[0].Status.dbSize | int
+            - (etcd_status.stdout | from_json)[0].Status.dbSizeInUse | int)
+           * 100
+           // (etcd_status.stdout | from_json)[0].Status.dbSize | int) }}% fragmented).
+      The defrag timer runs daily at 03:30 and acts above
+      {{ common.etcdDefrag.thresholdPercent | default(40) }}%.
+  when:
+    - etcd_status is defined
+    - etcd_status.rc | default(1) == 0

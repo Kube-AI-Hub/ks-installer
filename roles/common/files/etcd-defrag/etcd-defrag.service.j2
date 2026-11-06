@@ -1,0 +1,36 @@
+# Copyright 2026 Kube AI Hub.
+#
+# Defragments the etcd backend when fragmentation crosses the threshold.
+#
+# etcd compacts automatically but never defrags. Compaction marks old revisions
+# deleted inside the bbolt file; only a defrag rewrites the file and returns that
+# space to the filesystem. A cluster that once wrote a burst - an event storm, a
+# mass reconcile - therefore keeps a database that is mostly holes, and the quota
+# is consumed by space nothing is using. Left alone this is what turns a one-off
+# burst into a database that has to be fixed by hand later.
+#
+# Daily, in the quiet hour. The script itself decides whether to act, so a run on
+# a compact database only reports; see etcd-defrag.sh for the threshold and why
+# it is conditional.
+[Unit]
+Description=Defragment etcd backend when fragmented
+Documentation=https://etcd.io/docs/latest/op-guide/maintenance/
+After=etcd.service
+# The defrag rewrites the database in place, so it is pointless to start it
+# while etcd is down - and the script would fail its health check anyway.
+Requires=etcd.service
+
+[Service]
+Type=oneshot
+# The threshold lives in the role defaults so a site can raise or lower it
+# without editing the script.
+Environment=ETCD_DEFRAG_THRESHOLD_PERCENT={{ common.etcdDefrag.thresholdPercent | default(40) }}
+ExecStart={{ bin_dir }}/kube-scripts/etcd-defrag.sh
+# The defrag serves no writes while it runs, and the script refuses to start on
+# an unhealthy member. A retry would only repeat that against a database that may
+# now be mid-rewrite.
+Restart=no
+TimeoutStartSec=600
+
+[Install]
+WantedBy=multi-user.target

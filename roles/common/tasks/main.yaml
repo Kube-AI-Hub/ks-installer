@@ -185,3 +185,10 @@
 
   when:
     - openpitrix_component_pod.stdout.find("openpitrix-db-deployment") != -1
+
+# Installs the daily defrag timer on the control plane hosts. Independent of the
+# openpitrix components above: it is about the etcd the cluster actually runs on,
+# which is a host process here rather than the bundled Deployment.
+- import_tasks: etcd-defrag-install.yaml
+  when:
+    - common.etcdDefrag.enabled | default(true)

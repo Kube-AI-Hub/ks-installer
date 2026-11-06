@@ -5,6 +5,21 @@ common:
   etcdVolumeSize: 20Gi
   openldapVolumeSize: 2Gi
   redisVolumSize: 2Gi
+  ## Periodic etcd defrag on the control plane hosts.
+  ##
+  ## etcd compacts automatically but never defrags: compaction marks old
+  ## revisions deleted inside the bbolt file, and only a defrag rewrites the file
+  ## and gives that space back. A cluster that once wrote a burst keeps a database
+  ## that is mostly holes until something defrags it, and the quota is consumed by
+  ## space nothing is using.
+  ##
+  ## The defrag pauses writes for a second or two. The timer runs daily and the
+  ## script only acts above the threshold, so a compact database just logs a line.
+  etcdDefrag:
+    enabled: true
+    ## Fragmentation worth pausing writes for. Below this the backend is carrying
+    ## ordinary churn rather than debris from a burst.
+    thresholdPercent: 40
   monitoring:
     endpoint: http://prometheus-operated.kubesphere-monitoring-system.svc:9090
   es:
