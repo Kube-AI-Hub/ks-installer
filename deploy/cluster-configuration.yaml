@@ -516,6 +516,11 @@ spec:
   #       currencyUnit: ""
   multicluster:
     clusterRole: none  # host | member | none  # You can install a solo cluster, or specify it as the Host or Member Cluster.
+    # Address member-cluster agents use to dial tower. Leave empty on a host cluster:
+    # when tower has no LoadBalancer address, ks-installer writes
+    # http://<control-plane InternalIP>:<tower nodePort> into kubesphere-config.
+    # Set this when members cannot reach that node IP. This host must be forwarded to tower:8080.
+    proxyPublishAddress: http://tower.watering.ai
   network:
     networkpolicy: # Network policies allow network isolation within the same cluster, which means firewalls can be set up between certain instances (Pods).
       # Make sure that the CNI network plugin used by the cluster supports NetworkPolicy. There are a number of CNI network plugins that support NetworkPolicy, including Calico, Cilium, Kube-router, Romana and Weave Net.

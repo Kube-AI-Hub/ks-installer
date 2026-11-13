@@ -53,7 +53,9 @@ multicluster:
   # member: means installer will install current cluster as a Member Cluster
   # none: means install current cluster as a standalone cluster
   clusterRole: none  # host | member | none
-  # proxyPublishAddress: proxy public address for member clusters to use proxy connection with host cluster. It is the external address access to the tower service of host cluster.
+  # proxyPublishAddress: address member clusters use to reach tower.
+  # Empty on a host cluster: installer fills http://<control-plane InternalIP>:<tower nodePort>
+  # when the tower Service has no LoadBalancer address. Set it when members cannot reach that node IP.
   proxyPublishAddress: ""
 networkpolicy:
   enabled: false

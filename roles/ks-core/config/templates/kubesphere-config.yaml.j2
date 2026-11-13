@@ -116,8 +116,10 @@ data:
       enable: true
       agentImage: {{ tower_repo }}/{{ tower_image }}:{{ tower_image_tag }}
       proxyPublishService: tower.kubesphere-system.svc
-{% if multicluster.proxyPublishAddress is defined and multicluster.proxyPublishAddress != "" %}
-      proxyPublishAddress: {{ multicluster.proxyPublishAddress }}
+{% if ks_proxy_publish_address is defined and ks_proxy_publish_address != "" %}
+      proxyPublishAddress: {{ ks_proxy_publish_address | quote }}
+{% elif multicluster.proxyPublishAddress is defined and multicluster.proxyPublishAddress != "" %}
+      proxyPublishAddress: {{ multicluster.proxyPublishAddress | quote }}
 {% endif %}
 {% if multicluster.clusterControllerResyncPeriod is defined and multicluster.clusterControllerResyncPeriod != "" %}
       clusterControllerResyncPeriod: {{ multicluster.clusterControllerResyncPeriod }}

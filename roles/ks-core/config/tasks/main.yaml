@@ -101,6 +101,92 @@
   when:
     - openpitrix_deploy_count.stdout == "1"
 
+# tower is a LoadBalancer with no cloud address on bare metal. ks-apiserver then
+# cannot render member-cluster agent YAML. An explicit proxyPublishAddress wins.
+# Otherwise, when the Service has no ingress, use the control-plane InternalIP
+# and the Service nodePort. A real LoadBalancer ingress is left for apiserver
+# to read at runtime.
+- name: KubeAIHub | Resolving tower proxyPublishAddress
+  when:
+    - multicluster is defined
+    - multicluster.clusterRole | default('') == 'host'
+  block:
+    - name: KubeAIHub | Discovering tower publish address
+      shell: |
+        {{ bin_dir }}/python3 - << 'PY'
+        import json
+        import os
+        import subprocess
+        import sys
+
+        explicit = os.environ.get("KS_PROXY_PUBLISH_ADDRESS", "").strip()
+        if explicit:
+            print(explicit)
+            sys.exit(0)
+
+        kubectl = os.environ["KS_KUBECTL"]
+
+        def run(args):
+            proc = subprocess.run([kubectl] + args, capture_output=True, text=True)
+            return proc.returncode, proc.stdout
+
+        rc, out = run(["get", "svc", "tower", "-n", "kubesphere-system", "-o", "json"])
+        if rc != 0 or not out.strip():
+            sys.exit(0)
+        svc = json.loads(out)
+        ingress = ((svc.get("status") or {}).get("loadBalancer") or {}).get("ingress") or []
+        if ingress and (ingress[0].get("ip") or ingress[0].get("hostname")):
+            sys.exit(0)
+        ports = (svc.get("spec") or {}).get("ports") or []
+        if not ports or not ports[0].get("nodePort"):
+            sys.exit(0)
+        node_port = ports[0]["nodePort"]
+
+        ip = ""
+        selectors = (
+            "node-role.kubernetes.io/control-plane",
+            "node-role.kubernetes.io/master",
+        )
+        for selector in selectors:
+            rc, out = run(["get", "nodes", "-l", selector, "-o", "json"])
+            if rc != 0 or not out.strip():
+                continue
+            for node in json.loads(out).get("items") or []:
+                for addr in (node.get("status") or {}).get("addresses") or []:
+                    if addr.get("type") == "InternalIP" and addr.get("address"):
+                        ip = addr["address"]
+                        break
+                if ip:
+                    break
+            if ip:
+                break
+        if not ip:
+            rc, out = run(["get", "nodes", "-o", "json"])
+            if rc == 0 and out.strip():
+                items = json.loads(out).get("items") or []
+                if items:
+                    for addr in (items[0].get("status") or {}).get("addresses") or []:
+                        if addr.get("type") == "InternalIP" and addr.get("address"):
+                            ip = addr["address"]
+                            break
+        if ip:
+            print("http://%s:%s" % (ip, node_port))
+        PY
+      environment:
+        KS_PROXY_PUBLISH_ADDRESS: "{{ multicluster.proxyPublishAddress | default('') }}"
+        KS_KUBECTL: "{{ bin_dir }}/kubectl"
+      register: ks_proxy_publish_raw
+      changed_when: false
+      failed_when: false
+
+    - name: KubeAIHub | Recording proxyPublishAddress
+      set_fact:
+        ks_proxy_publish_address: "{{ ks_proxy_publish_raw.stdout | default('') | trim }}"
+
+    - name: KubeAIHub | proxyPublishAddress
+      debug:
+        msg: "tower proxyPublishAddress={{ ks_proxy_publish_address | default('') }}"
+
 - name: KubeAIHub | Creating manifests
   template:
     src: "{{ item.file }}.j2"
