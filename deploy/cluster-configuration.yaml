@@ -549,6 +549,11 @@ spec:
         cloudHub:
           advertiseAddress: # At least a public IP address or an IP address which can be accessed by edge nodes must be provided.
             - ""            # Note that once KubeEdge is enabled, CloudCore will malfunction if the address is not provided.
+        # Cloud half of the kubectl logs/exec tunnel. Each edge node must also set
+        # edgeStream.enable=true and point edgeStream.server at this tunnel (port 10004,
+        # or tunnelNodePort when only the NodePort is reachable).
+        cloudStream:
+          enable: true
         service:
           cloudhubNodePort: "30000"
           cloudhubQuicNodePort: "30001"

@@ -58,7 +58,7 @@ cloudCore:
       https:
         enable: "true"
     cloudStream:
-      enable: "true"
+      enable: "{{ edgeruntime.kubeedge.cloudCore.cloudStream.enable | default(true) }}"
     dynamicController:
       enable: "false"
     router:
