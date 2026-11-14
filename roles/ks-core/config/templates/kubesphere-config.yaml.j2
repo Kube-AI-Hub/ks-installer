@@ -53,7 +53,7 @@ data:
 {% endif %}
 {% if devops.enabled %}
     s3:
-      {# Object storage is external: endpoint and credentials have no defaults. #}
+      # Object storage is external: endpoint and credentials have no defaults.
       endpoint: {{ common.s3.endpoint }}
       region: {{ common.s3.region | default('us-east-1') }}
       disableSSL: {{ common.s3.disableSSL | default(true) }}
@@ -98,7 +98,7 @@ data:
 {% if openpitrix.store is defined and openpitrix.store.enabled is defined and openpitrix.store.enabled %}
     openpitrix:
       s3:
-        {# Object storage is external: endpoint and credentials have no defaults. #}
+        # Object storage is external: endpoint and credentials have no defaults.
         endpoint: {{ common.s3.endpoint }}
         region: {{ common.s3.region | default('us-east-1') }}
         disableSSL: {{ common.s3.disableSSL | default(true) }}
