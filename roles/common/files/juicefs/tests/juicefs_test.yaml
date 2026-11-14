@@ -301,6 +301,16 @@ tests:
           path: spec.template.spec.containers[0].env[?(@.name=="JUICEFS_CONFIG_PATH")].value
           value: /var/lib/juicefs/config
 
+  - it: does not schedule the node plugin onto KubeEdge edge nodes
+    template: node-daemonset.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchExpressions[0].key
+          value: node-role.kubernetes.io/edge
+      - equal:
+          path: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchExpressions[0].operator
+          value: DoesNotExist
+
   - it: names the node plugin so the driver recognises its own role
     template: node-daemonset.yaml
     asserts:

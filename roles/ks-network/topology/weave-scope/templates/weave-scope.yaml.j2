@@ -321,6 +321,13 @@ items:
             weave-cloud-component: scope
             weave-scope-component: agent
         spec:
+          affinity:
+            nodeAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                nodeSelectorTerms:
+                  - matchExpressions:
+                      - key: node-role.kubernetes.io/edge
+                        operator: DoesNotExist
           containers:
             - name: scope-agent
               args:

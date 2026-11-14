@@ -7,9 +7,10 @@ The workload is named ...-csi-node on purpose: the driver picks its role from th
 POD_NAME environment variable and only starts the node plugin when the pod name
 contains "csi-node". See the controller template for the full explanation.
 
-Runs on every node because a volume can be mounted anywhere: JuiceFS is a
-network filesystem, so any node can serve it. The privileged security context and
-the bidirectional mount propagation on the pod directory are what let the plugin
+Runs on every cluster node because a volume can be mounted anywhere: JuiceFS is a
+network filesystem, so any node can serve it. Edge nodes are excluded: they cannot
+reach the private registry or the metadata service. The privileged security context
+and the bidirectional mount propagation on the pod directory are what let the plugin
 bind a mount inside a pod's namespace on the host.
 
 The toleration is `Exists` rather than the storage taint: the storage nodes need
@@ -53,6 +54,13 @@ spec:
       {{- end }}
       hostNetwork: true
       dnsPolicy: ClusterFirstWithHostNet
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: node-role.kubernetes.io/edge
+                    operator: DoesNotExist
       containers:
         - name: juicefs-plugin
           image: {{ include "juicefs.imageRef" (dict "ctx" . "image" .Values.image) }}
