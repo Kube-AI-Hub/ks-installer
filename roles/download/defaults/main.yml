@@ -231,22 +231,28 @@ metrics_server_repo: "{{ base_repo }}{{ namespace_override | default('kube-ai-hu
 metrics_server_tag: v0.4.5
 
 #istio
+# Istio 1.31 is tested on Kubernetes 1.30 and supported through 1.37.
 istio_hub: "{{ base_repo }}{{ namespace_override | default('kube-ai-hub') }}/istio"
-istio_tag: 1.14.6
+istio_tag: 1.31.4
+istio_revision: "1-31-4"
+# Jaeger operator 1.62 is the release tested on Kubernetes 1.19-1.30.
+# It creates CronJobs with batch/v1. 1.29 only emitted batch/v1beta1, removed in Kubernetes 1.25.
 jaeger_operator_repo: "{{ base_repo }}{{ namespace_override | default('kube-ai-hub') }}/jaegertracing/jaeger-operator"
-jaeger_operator_tag: 1.29
-jaeger_agent_repo: "{{ base_repo }}{{ namespace_override | default('kube-ai-hub') }}/jaegertracing/jaeger-agent"
-jaeger_agent_tag: 1.29
+jaeger_operator_tag: 1.62.0
 jaeger_collector_repo: "{{ base_repo }}{{ namespace_override | default('kube-ai-hub') }}/jaegertracing/jaeger-collector"
-jaeger_collector_tag: 1.29
+jaeger_collector_tag: 1.62.0
 jaeger_query_repo: "{{ base_repo }}{{ namespace_override | default('kube-ai-hub') }}/jaegertracing/jaeger-query"
-jaeger_query_tag: 1.29
-jaeger_es_cleaner_repo: "{{ base_repo }}{{ namespace_override | default('jaegertracing') }}/jaeger-es-index-cleaner"
-jaeger_es_cleaner_tag: 1.29
+jaeger_query_tag: 1.62.0
+jaeger_es_cleaner_repo: "{{ base_repo }}{{ namespace_override | default('kube-ai-hub') }}/jaegertracing/jaeger-es-index-cleaner"
+jaeger_es_cleaner_tag: 1.62.0
+# Kiali 2.31+ is tested with Istio 1.31. 2.34 is the current release in that line.
 kiali_operator_repo: "{{ base_repo }}{{ namespace_override | default('kube-ai-hub') }}/kiali-operator"
-kiali_operator_tag: v1.50.1
+kiali_operator_chart_version: "2.34.1"
+kiali_operator_tag: v2.34.1
 kiali_repo: "{{ base_repo }}{{ namespace_override | default('kube-ai-hub') }}/kiali"
-kiali_tag: v1.50
+kiali_tag: v2.34.1
+kube_rbac_proxy_repo: "{{ base_repo }}{{ namespace_override | default('kube-ai-hub') }}/kube-rbac-proxy"
+kube_rbac_proxy_tag: v0.14.0
 
 #base:
 redis_repo: "{{ base_library_repo }}redis"
@@ -861,12 +867,6 @@ images:
     sha256: "{{ jaeger_operator_checksum|default(None) }}"
     group: "istio-images"
 
-  jaeger_agent:
-    repo: "{{ jaeger_agent_repo }}"
-    tag: "{{ jaeger_agent_tag }}"
-    sha256: "{{ jaeger_agent_checksum|default(None) }}"
-    group: "istio-images"
-
   jaeger_collector:
     repo: "{{ jaeger_collector_repo }}"
     tag: "{{ jaeger_collector_tag }}"
@@ -895,6 +895,12 @@ images:
     repo: "{{ kiali_repo }}"
     tag: "{{ kiali_tag }}"
     sha256: "{{ kiali_checksum|default(None) }}"
+    group: "istio-images"
+
+  kube_rbac_proxy:
+    repo: "{{ kube_rbac_proxy_repo }}"
+    tag: "{{ kube_rbac_proxy_tag }}"
+    sha256: "{{ kube_rbac_proxy_checksum|default(None) }}"
     group: "istio-images"
 
   redis:

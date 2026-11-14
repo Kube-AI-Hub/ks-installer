@@ -1,23 +1,32 @@
-- name: servicemesh | Checking jaeger-operator
+- name: servicemesh | Checking jaeger-operator image
   shell: >
-    {{ bin_dir }}/helm list -n istio-system | grep "jaeger-operator"
-  register: jaeger_check
+    {{ bin_dir }}/kubectl -n istio-system get deploy jaeger-operator
+    -o jsonpath='{.spec.template.spec.containers[?(@.name=="jaeger-operator")].image}'
+  register: jaeger_image
   failed_when: false
+  changed_when: false
 
-- name: servicemesh | Deleting jaeger-operator deployment
-  shell: >
-    {{ bin_dir }}/kubectl -n istio-system delete deployment jaeger-operator
-  when:
-    - (jaeger_check.stdout.find("deployed") != -1) and (jaeger_check.stdout.find("1.29.1") == -1)
-  ignore_errors: True
-
-- name: servicemesh | Deploying jaeger-operator
-  shell: >
-    {{ bin_dir }}/helm upgrade --install jaeger-operator {{ kubesphere_dir }}/servicemesh/jaeger/jaeger-operator-2.29.0.tgz
-    -f {{ kubesphere_dir }}/servicemesh/jaeger/custom-values-jaeger.yaml
-    --namespace istio-system
-  when:
-    - (jaeger_check.stdout.find("deployed") == -1) or (jaeger_check.stdout.find("1.29.1") == -1)
+- name: servicemesh | Installing jaeger-operator {{ jaeger_operator_tag }}
+  shell: |
+    set -e
+    DEST="{{ kubesphere_dir }}/servicemesh/jaeger"
+    mkdir -p "$DEST"
+    SRC="$DEST/jaeger-operator.yaml"
+    if [[ ! -s "$SRC" ]]; then
+      curl -fsSL -o "$SRC" "https://github.com/jaegertracing/jaeger-operator/releases/download/v{{ jaeger_operator_tag }}/jaeger-operator.yaml"
+    fi
+    # Upstream installs into the observability namespace and pulls from quay.io / gcr.io.
+    sed \
+      -e 's/namespace: observability/namespace: istio-system/g' \
+      -e 's/observability\.svc/istio-system.svc/g' \
+      -e 's#observability/jaeger-operator-serving-cert#istio-system/jaeger-operator-serving-cert#g' \
+      -e 's#quay.io/jaegertracing/jaeger-operator:{{ jaeger_operator_tag }}#{{ jaeger_operator_repo }}:{{ jaeger_operator_tag }}#g' \
+      -e 's#gcr.io/kubebuilder/kube-rbac-proxy:v0.13.1#{{ kube_rbac_proxy_repo }}:{{ kube_rbac_proxy_tag }}#g' \
+      "$SRC" > "$DEST/jaeger-operator.applied.yaml"
+    # Helm owns the previous release. Uninstall it before apply, or the next Helm delete removes this Deployment.
+    {{ bin_dir }}/helm uninstall jaeger-operator -n istio-system >/dev/null 2>&1 || true
+    {{ bin_dir }}/kubectl apply -f "$DEST/jaeger-operator.applied.yaml"
+  when: jaeger_operator_tag not in (jaeger_image.stdout | default(''))
 
 - name: servicemesh | Deploying es jaeger-secret
   shell: >
@@ -61,5 +70,3 @@
   until: jaeger_cr_result is succeeded
   retries: 5
   delay: 10
-  when:
-    - (jaeger_check.stdout.find("deployed") == -1) or (jaeger_check.stdout.find("1.29.1") == -1)

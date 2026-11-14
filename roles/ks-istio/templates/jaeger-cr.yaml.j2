@@ -6,8 +6,6 @@ metadata:
 spec:
   ingress:
     enabled: false
-  agent:
-    image: {{ jaeger_agent_repo }}:{{ jaeger_agent_tag }}
   collector:
     image: {{ jaeger_collector_repo }}:{{ jaeger_collector_tag }}
     maxReplicas: 5

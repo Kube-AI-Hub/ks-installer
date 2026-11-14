@@ -9,7 +9,6 @@ spec:
   auth:
     strategy: "token"
   deployment:
-    accessible_namespaces: [ "**" ]
     image_name: "{{ kiali_repo }}"
     image_pull_policy: "IfNotPresent"
     image_version: "{{ kiali_tag }}"
@@ -21,7 +20,8 @@ spec:
       url: http://prometheus-k8s.kubesphere-monitoring-system:9090
     tracing:
       enabled: true
-      url: http://jaeger-query.istio-system.svc:16686
+      internal_url: http://jaeger-query.istio-system.svc:16686
+      use_grpc: false
   api:
     namespaces:
       exclude:

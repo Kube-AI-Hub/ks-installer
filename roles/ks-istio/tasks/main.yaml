@@ -9,10 +9,21 @@
     - "jaeger"
 
 - name: servicemesh | Unarchive istio files
-  shell: >
-    ARCH=amd64 &&
-    if [[ $(arch) == "aarch64*" ]]; then ARCH=arm64; fi &&
-    tar -zxf {{ kubesphere_dir }}/servicemesh/istio/istio-1.14.6-linux-${ARCH}.tar.gz -C {{ kubesphere_dir }}/servicemesh/istio/
+  shell: |
+    set -e
+    ARCH=amd64
+    if [[ $(uname -m) == aarch64* ]]; then ARCH=arm64; fi
+    DEST="{{ kubesphere_dir }}/servicemesh/istio"
+    TAR="istio-{{ istio_tag }}-linux-${ARCH}.tar.gz"
+    if [[ ! -x "${DEST}/istio-{{ istio_tag }}/bin/istioctl" ]]; then
+      mkdir -p "${DEST}"
+      if [[ -f "${DEST}/${TAR}" ]]; then
+        tar -zxf "${DEST}/${TAR}" -C "${DEST}"
+      else
+        curl -fsSL -o "/tmp/${TAR}" "https://github.com/istio/istio/releases/download/{{ istio_tag }}/${TAR}"
+        tar -zxf "/tmp/${TAR}" -C "${DEST}"
+      fi
+    fi
 
 - name: servicemesh | Grant privileges to ks-installer
   shell: >
@@ -57,9 +68,15 @@
     {{ kubesphere_dir }}/servicemesh/istio/istio-custom-profile.yaml
     >  {{ kubesphere_dir }}/servicemesh/istio/profile.yaml
 
-- name: servicemesh | Installing istiod-1.14.6
+- name: servicemesh | Keep the previous injector revision-scoped
+  ignore_errors: true
   shell: >
-    {{ kubesphere_dir }}/servicemesh/istio/istio-1.14.6/bin/istioctl install -f {{ kubesphere_dir }}/servicemesh/istio/profile.yaml --set revision=1-14-6 -y
+    {{ bin_dir }}/kubectl patch mutatingwebhookconfiguration istio-sidecar-injector-1-14-6 --type=json
+    -p='[{"op":"add","path":"/webhooks/1/objectSelector/matchExpressions/-","value":{"key":"istio.io/rev","operator":"In","values":["1-14-6"]}}]'
+
+- name: servicemesh | Installing istiod-{{ istio_tag }}
+  shell: >
+    {{ kubesphere_dir }}/servicemesh/istio/istio-{{ istio_tag }}/bin/istioctl install -f {{ kubesphere_dir }}/servicemesh/istio/profile.yaml --set revision={{ istio_revision }} -y
   register: istio_result
   failed_when: false
   retries: 3
@@ -69,11 +86,41 @@
   debug:
     var: istio_result
 
-# when install istiod-1.14.6 successful
-- name: servicemesh | Change istiod-1.14.6 injector to default
+- name: servicemesh | Move namespaces onto istiod-{{ istio_tag }}
+  ignore_errors: true
+  shell: |
+    set -e
+    for ns in $({{ bin_dir }}/kubectl get ns -l istio.io/rev=1-14-6 -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}'); do
+      {{ bin_dir }}/kubectl label ns "$ns" istio.io/rev={{ istio_revision }} --overwrite
+    done
+  when: "'errors occurred during operation' not in istio_result.stderr"
+
+- name: servicemesh | Restart workloads still injected by istiod 1.14
+  ignore_errors: true
+  shell: |
+    {{ bin_dir }}/kubectl get pods -A -o json | python3 -c '
+    import json,sys,subprocess
+    bin="{{ bin_dir }}/kubectl"
+    for pod in json.load(sys.stdin).get("items", []):
+        names=[c["name"] for c in pod["spec"].get("containers", [])]
+        if "istio-proxy" not in names:
+            continue
+        owners=pod["metadata"].get("ownerReferences") or []
+        if not owners or owners[0].get("kind") != "ReplicaSet":
+            continue
+        ns=pod["metadata"]["namespace"]
+        rs=owners[0]["name"]
+        out=subprocess.check_output([bin,"-n",ns,"get","rs",rs,"-o","jsonpath={.metadata.ownerReferences[0].kind}/{.metadata.ownerReferences[0].name}"], text=True)
+        kind,name=out.split("/",1)
+        if kind in ("Deployment","StatefulSet","DaemonSet"):
+            subprocess.check_call([bin,"-n",ns,"rollout","restart",kind.lower()+"/"+name])
+    '
+  when: "'errors occurred during operation' not in istio_result.stderr"
+
+- name: servicemesh | Removing istiod 1.14
   ignore_errors: true
   shell: >
-    {{ bin_dir }}/kubectl patch mutatingwebhookconfigurations istio-sidecar-injector-1-14-6 --type='json' -p='[{ "op": "remove", "path": "/webhooks/1/objectSelector/matchExpressions/1" }]'
+    {{ kubesphere_dir }}/servicemesh/istio/istio-{{ istio_tag }}/bin/istioctl uninstall --revision=1-14-6 -y
   when: "'errors occurred during operation' not in istio_result.stderr"
 
 - import_tasks: jaeger-install.yaml

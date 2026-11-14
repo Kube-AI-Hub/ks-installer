@@ -1,23 +1,24 @@
-- name: servicemesh | Checking kiali-operator
+- name: servicemesh | Checking kiali-operator image
   shell: >
-    {{ bin_dir }}/helm list -n istio-system | grep "kiali-operator"
-  register: kiali_check
+    {{ bin_dir }}/kubectl -n istio-system get deploy kiali-operator
+    -o jsonpath='{.spec.template.spec.containers[0].image}'
+  register: kiali_image
   failed_when: false
+  changed_when: false
 
-- name: servicemesh | Deleting kiali operator deployment
-  shell: >
-    {{ bin_dir }}/kubectl -n istio-system delete deployment kiali-operator
-  when:
-    - (kiali_check.stdout.find("deployed") != -1) and (kiali_check.stdout.find("v1.50.1") == -1)
-  ignore_errors: True
-
-- name: servicemesh | Deploying kiali-operator
-  shell: >
-    {{ bin_dir }}/helm upgrade --install kiali-operator {{ kubesphere_dir }}/servicemesh/kiali/kiali-operator-1.50.1.tgz
-    -f {{ kubesphere_dir }}/servicemesh/kiali/custom-values-kiali.yaml
-    --namespace istio-system
-  when:
-    - (kiali_check.stdout.find("deployed") == -1) or (kiali_check.stdout.find("v1.50.1") == -1)
+- name: servicemesh | Installing kiali-operator {{ kiali_operator_tag }}
+  shell: |
+    set -e
+    {{ bin_dir }}/helm repo add kiali https://kiali.org/helm-charts --force-update
+    {{ bin_dir }}/helm repo update kiali
+    # Helm owns the 1.50 release. Uninstall it before the new chart creates the same Deployment.
+    if {{ bin_dir }}/helm list -n istio-system | grep -q kiali-operator; then
+      {{ bin_dir }}/helm uninstall kiali-operator -n istio-system
+    fi
+    {{ bin_dir }}/helm upgrade --install kiali-operator kiali/kiali-operator --version {{ kiali_operator_chart_version }} \
+      -f {{ kubesphere_dir }}/servicemesh/kiali/custom-values-kiali.yaml \
+      --namespace istio-system
+  when: kiali_operator_tag not in (kiali_image.stdout | default(''))
 
 - name: servicemesh | Deploying kiali-cr
   shell: "{{ bin_dir }}/kubectl apply -f {{ kubesphere_dir }}/servicemesh/kiali/kiali-cr.yaml --namespace istio-system"
@@ -25,5 +26,3 @@
   until: kiali_cr_result is succeeded
   retries: 5
   delay: 10
-  when:
-    - (kiali_check.stdout.find("deployed") == -1) or (kiali_check.stdout.find("v1.50.1") == -1)
