@@ -812,10 +812,16 @@ def generate_new_cluster_configuration(api):
             upgrade_flag = True
             cluster_configuration_spec["devops"]["jenkinsCpuLim"] = 4
 
+    # Compare with the label on the live object. The template label is always
+    # v3.4.1, while a develop build records dev_tag and would otherwise wipe
+    # every component status on the next start.
+    live_version = old_cluster_configuration.get("metadata", {}).get("labels", {}).get(
+        "version", cluster_configuration["metadata"]["labels"]["version"])
     if isinstance(cluster_configuration_status,
                   dict) and "core" in cluster_configuration_status:
-        if ("version" in cluster_configuration_status["core"] and cluster_configuration_status["core"]["version"] !=
-                cluster_configuration["metadata"]["labels"]["version"]) or "version" not in cluster_configuration_status["core"]:
+        core_status = cluster_configuration_status["core"]
+        recorded_version = core_status.get("version") if isinstance(core_status, dict) else None
+        if recorded_version != live_version:
             upgrade_flag = True
 
     if upgrade_flag:
