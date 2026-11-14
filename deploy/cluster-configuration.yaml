@@ -562,6 +562,36 @@ spec:
           tunnelNodePort: "30004"
         # resources: {}
         # hostNetWork: false
+      # EdgeMesh carries the edge node-exporter ClusterIP back to Prometheus.
+      # The PSK is not set here: the installer reuses ConfigMap edgemesh-agent-psk
+      # when it already exists, and generates one otherwise.
+      edgemesh:
+        enabled: true
+        image: kubeedge/edgemesh-agent:v1.13.5
+        listenPort: 20006
+        serviceFilterMode: FilterIfLabelDoesNotExists
+        relayNodes:
+          - nodeName: gpu01
+            advertiseAddress:
+              - 172.16.10.20
+              - 127.0.0.1
+      # This edge node has no route to the cloud network. The installer installs
+      # the bridge relay and the reverse SSH tunnel on the relay node, then
+      # points that edge node's edgeStream and metaServer at the forwarded ports.
+      access:
+        bridgeRelay: true
+        tunnels:
+          - name: sg
+            host: 47.237.180.177
+            user: root
+            cloudCorePorts:
+              - 10000
+              - 10002
+              - 10003
+              - 10004
+            edgeMeshPort: 20006
+            edgeStreamServer: 127.0.0.1:10004
+            metaServer: 127.0.0.1:10550
       iptables-manager:
         enabled: true 
         mode: "external"

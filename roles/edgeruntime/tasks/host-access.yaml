@@ -1,0 +1,69 @@
+---
+- name: KubeEdge | Host access is configured
+  set_fact:
+    kubeedge_bridge_relay: "{{ (edgeruntime.kubeedge.access | default({})).get('bridgeRelay', false) | bool }}"
+    kubeedge_tunnels: "{{ (edgeruntime.kubeedge.access | default({})).get('tunnels', []) }}"
+
+- name: KubeEdge | Install relay and edge tunnels
+  when: kubeedge_bridge_relay | bool or (kubeedge_tunnels | length) > 0
+  block:
+    - name: KubeEdge | Relay node for host access
+      set_fact:
+        relay_node: "{{ em_relays[0].nodeName }}"
+        relay_bind: "{{ em_relays[0].advertiseAddress | difference(['127.0.0.1']) | first | default(ks_kubeedge_nodeIP.stdout, true) }}"
+      when: em_relays is defined
+
+    - name: KubeEdge | Relay node from configuration
+      set_fact:
+        relay_node: "{{ kubeedge_relays[0].nodeName }}"
+        relay_bind: "{{ kubeedge_relays[0].advertiseAddress | difference(['127.0.0.1']) | first | default(ks_kubeedge_nodeIP.stdout, true) }}"
+        em_port: "{{ kubeedge_listen_port }}"
+      vars:
+        kubeedge_relays: "{{ (edgeruntime.kubeedge.edgemesh | default({})).get('relayNodes', []) }}"
+        kubeedge_listen_port: "{{ (edgeruntime.kubeedge.edgemesh | default({})).get('listenPort', 20006) }}"
+      when:
+        - relay_node is not defined
+        - (edgeruntime.kubeedge.edgemesh | default({})).get('relayNodes', []) | length > 0
+
+    - name: KubeEdge | Relay node from the cloud node
+      set_fact:
+        relay_node: "{{ ks_kubeedge_nodename.stdout }}"
+        relay_bind: "{{ ks_kubeedge_nodeIP.stdout }}"
+        em_port: "{{ em_port | default(20006) }}"
+      when: relay_node is not defined
+
+    - name: KubeEdge | CloudCore ClusterIP
+      shell: >
+        {{ bin_dir }}/kubectl get svc cloudcore -n kubeedge -o jsonpath='{.spec.clusterIP}'
+      register: cloudcore_cluster_ip
+      changed_when: false
+      when: kubeedge_tunnels | length > 0
+
+    - name: KubeEdge | Render the host access script
+      template:
+        src: host-access-script.sh.j2
+        dest: "{{ kubesphere_dir }}/kubeedge/host-access.sh"
+        mode: "0700"
+      vars:
+        bridge_relay: "{{ kubeedge_bridge_relay }}"
+        tunnels: "{{ kubeedge_tunnels }}"
+        cloudcore_ip: "{{ (cloudcore_cluster_ip | default({'stdout': ''})).stdout }}"
+
+    - name: KubeEdge | Render the host access job
+      template:
+        src: host-access-job.yaml.j2
+        dest: "{{ kubesphere_dir }}/kubeedge/host-access-job.yaml"
+
+    - name: KubeEdge | Publish the host access script
+      shell: >
+        {{ bin_dir }}/kubectl create configmap kubeedge-host-access
+        -n kubeedge
+        --from-file=install.sh={{ kubesphere_dir }}/kubeedge/host-access.sh
+        --dry-run=client -o yaml
+        | {{ bin_dir }}/kubectl apply -f -
+
+    - name: KubeEdge | Replace the host access job
+      shell: >
+        {{ bin_dir }}/kubectl delete job kubeedge-host-access -n kubeedge --ignore-not-found
+        && {{ bin_dir }}/kubectl apply -f {{ kubesphere_dir }}/kubeedge/host-access-job.yaml
+        && {{ bin_dir }}/kubectl wait -n kubeedge --for=condition=complete job/kubeedge-host-access --timeout=180s

@@ -1,0 +1,80 @@
+---
+- name: KubeEdge | Decide whether to install EdgeMesh
+  set_fact:
+    edgemesh_enabled: "{{ (edgeruntime.kubeedge.edgemesh | default({})).get('enabled', true) | bool }}"
+
+- name: KubeEdge | EdgeMesh settings
+  when: edgemesh_enabled | bool
+  block:
+    - name: KubeEdge | Getting EdgeMesh installation files
+      copy:
+        src: kubeedge/edgemesh
+        dest: "{{ kubesphere_dir }}/kubeedge/"
+
+    - name: KubeEdge | Read the existing EdgeMesh PSK
+      shell: >
+        {{ bin_dir }}/kubectl get configmap edgemesh-agent-psk -n kubeedge
+        -o jsonpath='{.data.psk}'
+      register: edgemesh_psk_existing
+      failed_when: false
+      changed_when: false
+      no_log: true
+
+    - name: KubeEdge | Generate an EdgeMesh PSK
+      shell: python3 -c 'import os,base64; print(base64.b64encode(os.urandom(32)).decode())'
+      register: edgemesh_psk_generated
+      when: edgemesh_psk_existing.rc != 0 or (edgemesh_psk_existing.stdout | trim | length) == 0
+      no_log: true
+
+    - name: KubeEdge | Reuse the existing EdgeMesh PSK
+      set_fact:
+        edgemesh_psk: "{{ edgemesh_psk_existing.stdout | trim }}"
+      when: edgemesh_psk_existing.rc == 0 and (edgemesh_psk_existing.stdout | trim | length) > 0
+      no_log: true
+
+    - name: KubeEdge | Use the generated EdgeMesh PSK
+      set_fact:
+        edgemesh_psk: "{{ edgemesh_psk_generated.stdout | trim }}"
+      when: edgemesh_psk is not defined
+      no_log: true
+
+    - name: KubeEdge | EdgeMesh image and ports
+      set_fact:
+        em_image: "{{ (edgeruntime.kubeedge.edgemesh | default({})).get('image', 'kubeedge/edgemesh-agent:v1.13.5') }}"
+        em_filter: "{{ (edgeruntime.kubeedge.edgemesh | default({})).get('serviceFilterMode', 'FilterIfLabelDoesNotExists') }}"
+        em_port: "{{ (edgeruntime.kubeedge.edgemesh | default({})).get('listenPort', 20006) }}"
+
+    - name: KubeEdge | Use the configured EdgeMesh relay
+      set_fact:
+        em_relays: "{{ edgeruntime.kubeedge.edgemesh.relayNodes }}"
+      when:
+        - edgeruntime.kubeedge.edgemesh is defined
+        - edgeruntime.kubeedge.edgemesh.relayNodes is defined
+        - edgeruntime.kubeedge.edgemesh.relayNodes | length > 0
+
+    - name: KubeEdge | Default the EdgeMesh relay to the cloud node
+      set_fact:
+        em_relays:
+          - nodeName: "{{ ks_kubeedge_nodename.stdout }}"
+            advertiseAddress:
+              - "{{ ks_kubeedge_nodeIP.stdout }}"
+              - 127.0.0.1
+      when: em_relays is not defined
+
+    - name: KubeEdge | Creating EdgeMesh values
+      template:
+        src: custom-values-edgemesh.yaml.j2
+        dest: "{{ kubesphere_dir }}/kubeedge/edgemesh/custom-values-edgemesh.yaml"
+        mode: "0600"
+      no_log: true
+
+    - name: KubeEdge | Installing EdgeMesh
+      shell: >
+        {{ bin_dir }}/helm upgrade --install edgemesh
+        {{ kubesphere_dir }}/kubeedge/edgemesh
+        --namespace kubeedge
+        --create-namespace
+        -f {{ kubesphere_dir }}/kubeedge/edgemesh/custom-values-edgemesh.yaml
+      register: edgemesh_result
+      until: edgemesh_result is succeeded
+      retries: 3

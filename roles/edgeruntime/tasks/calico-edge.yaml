@@ -1,0 +1,14 @@
+---
+- name: KubeEdge | Check Calico Installation
+  shell: >
+    {{ bin_dir }}/kubectl get installation.operator.tigera.io default
+  register: calico_installation
+  failed_when: false
+  changed_when: false
+
+- name: KubeEdge | Keep Calico off edge nodes
+  shell: >
+    {{ bin_dir }}/kubectl patch installation.operator.tigera.io default
+    --type merge
+    -p "$(cat {{ role_path }}/files/calico-edge-affinity.json)"
+  when: calico_installation.rc == 0

@@ -1,0 +1,67 @@
+#!/bin/sh
+# Copyright 2026 Kube AI Hub.
+# Installed on the relay node through nsenter. Unit files are restarted only
+# when their contents change, and edgecore is restarted only when its stream
+# settings were still off.
+set -eu
+
+write_unit() {
+  dest="$1"
+  tmp=$(mktemp)
+  cat > "$tmp"
+  if [ -f "$dest" ] && cmp -s "$tmp" "$dest"; then
+    rm -f "$tmp"
+    echo "unchanged $dest"
+    return 0
+  fi
+  mv "$tmp" "$dest"
+  systemctl daemon-reload
+  systemctl enable --now "$(basename "$dest")"
+  systemctl restart "$(basename "$dest")"
+  echo "updated $dest"
+}
+
+{% if bridge_relay | string | lower in ['true', 'yes', '1'] %}
+write_unit /etc/systemd/system/edgemesh-relay-br0.service << 'EOF'
+[Unit]
+Description=Forward EdgeMesh relay from br0 to localhost
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/socat TCP-LISTEN:{{ em_port }},bind={{ relay_bind }},fork,reuseaddr TCP:127.0.0.1:{{ em_port }}
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+EOF
+{% endif %}
+
+{% for tunnel in tunnels %}
+write_unit /etc/systemd/system/kubeedge-{{ tunnel.name }}-tunnel.service << 'EOF'
+[Unit]
+Description=SSH tunnel from {{ tunnel.name }} localhost to KubeEdge CloudCore
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/ssh -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3{% for port in tunnel.cloudCorePorts %} -R 127.0.0.1:{{ port }}:{{ cloudcore_ip }}:{{ port }}{% endfor %}{% if tunnel.edgeMeshPort is defined %} -R 127.0.0.1:{{ tunnel.edgeMeshPort }}:127.0.0.1:{{ tunnel.edgeMeshPort }}{% endif %} {{ tunnel.user }}@{{ tunnel.host }}
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+if out=$(ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20 {{ tunnel.user }}@{{ tunnel.host }} python3 - {{ tunnel.edgeStreamServer }} {{ tunnel.metaServer }} << 'PY'
+{% include 'edgecore_access.py' %}
+PY
+); then
+  echo "edgecore {{ tunnel.name }}: $out"
+  if [ "$out" = "changed" ]; then
+    ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20 {{ tunnel.user }}@{{ tunnel.host }} systemctl restart edgecore
+  fi
+else
+  echo "edgecore sync skipped: {{ tunnel.host }} is not reachable yet" >&2
+fi
+{% endfor %}

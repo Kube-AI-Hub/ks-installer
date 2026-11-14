@@ -1,0 +1,36 @@
+agent:
+  image: kubeedge/edgemesh-agent:v1.13.5
+  affinity: {}
+  nodeSelector: {}
+  tolerations: []
+  resources:
+    limits:
+      cpu: 1
+      memory: 256Mi
+    requests:
+      cpu: 0.5
+      memory: 128Mi
+
+  # The installer writes this at deploy time. An existing edgemesh-agent-psk
+  # ConfigMap is reused so a later upgrade does not rotate the tunnel key.
+  # Generate with `openssl rand -base64 32` when installing the chart by hand.
+  psk: ""
+
+  # This relayNodes and agent.modules.edgeTunnel.relayNodes are the same thing.
+  #relayNodes:
+  #- nodeName: <your relay node name1>
+  #  advertiseAddress:
+  #  - 1.1.1.1
+  #- nodeName: <your relay node name2>
+  #  advertiseAddress:
+  #  - 2.2.2.2
+  #  - 3.3.3.3
+
+  #metaServerSecret: metaserver-certs
+
+  # edgemesh-agent configmap, for more detailed configuration, please refer to: https://edgemesh.netlify.app/reference/config-items.html#edgemesh-agent
+  modules:
+    edgeProxy:
+      enable: true
+    edgeTunnel:
+      enable: true

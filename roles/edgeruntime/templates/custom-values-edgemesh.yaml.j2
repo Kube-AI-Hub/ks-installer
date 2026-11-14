@@ -1,0 +1,23 @@
+# Copyright 2026 Kube AI Hub.
+# Rendered on the installer host. The PSK is reused from the live ConfigMap or
+# generated there. It is not stored in this repository.
+agent:
+  image: {{ em_image }}
+  tolerations:
+    - operator: Exists
+  psk: {{ edgemesh_psk | to_json }}
+  relayNodes:
+{% for node in em_relays %}
+    - nodeName: {{ node.nodeName }}
+      advertiseAddress:
+{% for addr in node.advertiseAddress %}
+        - {{ addr }}
+{% endfor %}
+{% endfor %}
+  modules:
+    edgeProxy:
+      enable: true
+      serviceFilterMode: {{ em_filter }}
+    edgeTunnel:
+      enable: true
+      listenPort: {{ em_port }}

@@ -57,6 +57,10 @@
   until: result is succeeded
   retries: 3
 
+- import_tasks: edgemesh.yaml
+- import_tasks: calico-edge.yaml
+- import_tasks: host-access.yaml
+
 - name: KubeEdge | Labeling kubeedge namespace
   shell: >
     {{ bin_dir }}/kubectl label namespace kubeedge kubesphere.io/workspace=system-workspace --overwrite

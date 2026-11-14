@@ -100,6 +100,33 @@ driverOptions:
   # when none is present, and on hostNetwork it picks a random port.
   metricsAddr: "{{ jf.get('metricsAddr', '0.0.0.0:9567') }}"
   podMonitor: {{ jf.get('podMonitor', true) | lower }}
+{% if edgeruntime is defined and edgeruntime.enabled | default(false) and edgeruntime.kubeedge is defined and edgeruntime.kubeedge.enabled | default(false) %}
+  # Edge node-exporter. Prometheus joins these series on namespace+pod, so the
+  # job label has to stay "node-exporter" and the address has to be the
+  # EdgeMesh-proxied ClusterIP, not the edge node's own IP.
+  extraScrapeConfigs: |
+    - job_name: node-exporter-edge
+      scrape_interval: 30s
+      scrape_timeout: 10s
+      metrics_path: /metrics
+      scheme: http
+      kubernetes_sd_configs:
+        - role: pod
+      relabel_configs:
+        - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name]
+          regex: node-exporter-edge
+          action: keep
+        - source_labels: [__meta_kubernetes_namespace]
+          target_label: namespace
+        - source_labels: [__meta_kubernetes_pod_name]
+          target_label: pod
+        - source_labels: [__meta_kubernetes_pod_node_name]
+          target_label: node
+        - target_label: __address__
+          replacement: node-exporter-edge.kubesphere-monitoring-system.svc.cluster.local:9100
+        - target_label: job
+          replacement: node-exporter
+{% endif %}
 
 # Extra args for the node plugin only.
 #

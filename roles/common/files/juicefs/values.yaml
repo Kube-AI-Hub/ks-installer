@@ -258,6 +258,12 @@ driverOptions:
   ## loads additionalScrapeConfigs from its own namespace, so the Secret has to be
   ## written there rather than beside the driver.
   monitoringNamespace: kubesphere-monitoring-system
+  ## Extra Prometheus scrape jobs appended to this Secret.
+  ##
+  ## ks-installer sets this when KubeEdge is enabled, so the edge node-exporter
+  ## job survives a later JuiceFS upgrade. Empty leaves the Secret as the
+  ## mount-pod job only.
+  extraScrapeConfigs: ""
 
 ## Addresses of the storage nodes, used as the scrape targets for the mount pod
 ## metrics (one mount pod per node, listening on the node's network namespace).

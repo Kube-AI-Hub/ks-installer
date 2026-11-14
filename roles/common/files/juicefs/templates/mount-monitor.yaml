@@ -50,4 +50,7 @@ stringData:
         # address as instance to stay consistent with the kubelet series.
         - source_labels: [__address__]
           target_label: instance
+{{- if .Values.driverOptions.extraScrapeConfigs }}
+{{ .Values.driverOptions.extraScrapeConfigs | nindent 4 }}
+{{- end }}
 {{- end }}

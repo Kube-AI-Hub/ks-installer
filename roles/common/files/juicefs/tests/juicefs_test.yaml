@@ -556,6 +556,23 @@ tests:
           path: stringData["scrape.yaml"]
           pattern: 'targets: \["172\.16\.10\.21:9567"\]'
 
+  - it: keeps the edge node-exporter job across a JuiceFS upgrade
+    template: mount-monitor.yaml
+    documentIndex: 0
+    set:
+      storageNodes:
+        - 172.16.10.20
+      driverOptions.extraScrapeConfigs: |
+        - job_name: node-exporter-edge
+          scheme: http
+    asserts:
+      - matchRegex:
+          path: stringData["scrape.yaml"]
+          pattern: "job_name: juicefs-mount"
+      - matchRegex:
+          path: stringData["scrape.yaml"]
+          pattern: "job_name: node-exporter-edge"
+
   - it: renders no scrape config when monitoring is turned off
     template: mount-monitor.yaml
     set:
