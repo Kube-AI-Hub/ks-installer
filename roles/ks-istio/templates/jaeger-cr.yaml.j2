@@ -6,6 +6,9 @@ metadata:
 spec:
   ingress:
     enabled: false
+  # 1.62 still adds an agent sidecar, but that tag was never published.
+  agent:
+    image: {{ base_repo }}{{ namespace_override | default('kube-ai-hub') }}/jaegertracing/jaeger-agent:1.57.0
   collector:
     image: {{ jaeger_collector_repo }}:{{ jaeger_collector_tag }}
     maxReplicas: 5
