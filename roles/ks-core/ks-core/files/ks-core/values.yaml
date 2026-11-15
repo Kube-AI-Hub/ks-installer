@@ -39,8 +39,10 @@ config:
   # Specifies whether the kubesphere-config configmap should be created
   create: true
   authentication: {}
-  # Jwt Secret is required by ks-apiserver, a random string would be generated if it's empty
+  # Required by ks-apiserver. Empty generates a random secret, except when
+  # multicluster.clusterRole is member: that install must copy the host jwtSecret.
   jwtSecret: ""
+  # clusterRole: host | member | none. Member also sets enable: false and accessTokenMaxAge: 0.
   multicluster: {}
   monitoring: {}
   notification: {}
@@ -157,7 +159,7 @@ controller:
   resources:
     limits:
       cpu: 1
-      memory: 1000Mi
+      memory: 2Gi
     requests:
       cpu: 30m
       memory: 50Mi

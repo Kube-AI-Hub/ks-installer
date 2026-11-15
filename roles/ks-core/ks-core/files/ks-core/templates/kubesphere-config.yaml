@@ -1,3 +1,13 @@
+{{- $mc := .Values.config.multicluster | default dict -}}
+{{- $role := $mc.clusterRole | default "none" -}}
+{{- if and (eq $role "member") (not .Values.config.jwtSecret) -}}
+{{- fail "member cluster requires config.jwtSecret copied from the host cluster; refusing to generate a random jwtSecret" -}}
+{{- end -}}
+{{- $oauth := .Values.config.authentication.oauthOptions | default dict -}}
+{{- if eq $role "member" -}}
+{{- $oauth = deepCopy $oauth -}}
+{{- $_ := set $oauth "accessTokenMaxAge" 0 -}}
+{{- end -}}
 {{- if .Values.config.create -}}
 apiVersion: v1
 kind: ConfigMap
@@ -12,15 +22,21 @@ data:
       maximumClockSkew: {{ .Values.config.authentication.maximumClockSkew | default "10s" }}
       multipleLogin: {{ .Values.console.enableMultiLogin | default true }}
       kubectlImage: {{ .Values.image.ks_kubectl_repo }}:{{ .Values.image.ks_kubectl_tag | default "latest" }}
-      jwtSecret: "{{ .Values.config.jwtSecret | default (randAlphaNum 32 ) }}"
-{{- if .Values.config.authentication.oauthOptions }}
-      {{- with .Values.config.authentication.oauthOptions }}
+{{- if .Values.config.jwtSecret }}
+      jwtSecret: {{ .Values.config.jwtSecret | quote }}
+{{- else }}
+      jwtSecret: {{ randAlphaNum 32 | quote }}
+{{- end }}
+{{- if gt (len $oauth) 0 }}
       oauthOptions:
-        {{- toYaml . | nindent 8 }}
-      {{- end }}
-{{- else if eq (default .Values.config.multicluster.clusterRole "none") "member" }}
-      oauthOptions:
-        accessTokenMaxAge: 0
+        {{- toYaml $oauth | nindent 8 }}
+{{- end }}
+    multicluster:
+      clusterRole: {{ $role }}
+{{- if eq $role "member" }}
+      enable: false
+{{- else if eq $role "host" }}
+      enable: true
 {{- end }}
     monitoring:
       endpoint: {{ .Values.config.monitoring.endpoint | default "http://prometheus-operated.kubesphere-monitoring-system.svc:9090" }}

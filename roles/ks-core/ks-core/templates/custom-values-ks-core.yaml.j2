@@ -61,7 +61,7 @@ controller:
   resources:
     limits:
       cpu: {{ common.core.controllerManager.resources.limits.cpu | default('1') }}
-      memory: {{ common.core.controllerManager.resources.limits.memory | default('1000Mi') }}
+      memory: {{ common.core.controllerManager.resources.limits.memory | default('2Gi') }}
     requests:
       cpu: {{ common.core.controllerManager.resources.requests.cpu | default('30m') }}
       memory: {{ common.core.controllerManager.resources.requests.memory | default('50Mi') }}
