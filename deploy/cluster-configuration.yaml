@@ -504,6 +504,17 @@ spec:
     #     resources: {}
     gpu:  # When enabled: gpu-agent ServiceMonitor, GPU PrometheusRules, dashboards, and kubesphere-config enableGPUMonitoring.
       enabled: true
+    # When enabled, installs the InfiniBand PrometheusRules and reapplies the
+    # node-exporter DaemonSet and ServiceMonitor (textfile sidecar, keep regex,
+    # node label). That reapply does not wait for status.monitoring: the
+    # first-install path skips node-exporter once monitoring is already enabled,
+    # which is why an installer upgrade used to leave RDMA metrics off.
+    # node_exporter.port must match the live listen port. The DaemonSet strategy
+    # is OnDelete, so the task replaces pods that are still missing the sidecar.
+    # Checked 2026-11-16: A100 and B200 both listen on 9100, and B200's CR does
+    # not set ib.enabled, so this reapply does not run there until it is set.
+    ib:
+      enabled: true
   # metering:  # Optional resource consumption prices. GPU allocation is billed; utilisation is not.
   #   retentionDay: 7d
   #   billing:

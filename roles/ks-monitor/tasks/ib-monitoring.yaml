@@ -1,3 +1,11 @@
+# InfiniBand / RDMA monitoring. The metrics come from the stock node-exporter
+# infiniband collector (v1.12.1+); there is no separate exporter to install.
+#
+# Do not wait on status.monitoring. Once that status is "enabled", prometheus-stack
+# skips the node-exporter manifests, so an upgrade would install nothing here and
+# the port list would stay empty. Applying the DaemonSet is not enough on its own:
+# its update strategy is OnDelete, so pods that predate the sidecar keep running
+# until they are replaced.
 - name: Monitoring | Getting InfiniBand monitoring installation files
   copy:
     src: "{{ item }}"
@@ -6,9 +14,67 @@
     - "prometheus/ib"
   when: monitoring.ib is defined and monitoring.ib.enabled | default(false) | bool
 
-# InfiniBand / RDMA monitoring. The metrics come from the stock node-exporter
-# infiniband collector (v1.12.1+); there is no separate exporter to install.
 - name: Monitoring | Installing InfiniBand PrometheusRule
   shell: >
     {{ bin_dir }}/kubectl apply -f {{ kubesphere_dir }}/prometheus/ib --force
+  when: monitoring.ib is defined and monitoring.ib.enabled | default(false) | bool
+
+- name: Monitoring | Reapplying node-exporter for InfiniBand metrics
+  shell: >
+    {{ bin_dir }}/kubectl apply -f {{ kubesphere_dir }}/prometheus/node-exporter --force
+  when: monitoring.ib is defined and monitoring.ib.enabled | default(false) | bool
+
+- name: Monitoring | Checking node-exporter publishes RDMA series
+  shell: |
+    set -eu
+    ns=kubesphere-monitoring-system
+    k="{{ bin_dir }}/kubectl"
+    names=$($k -n "$ns" get ds node-exporter -o jsonpath='{.spec.template.spec.containers[*].name}')
+    case " $names " in
+      *" rdma-link-layer "*) ;;
+      *) echo "node-exporter DaemonSet has no rdma-link-layer container: $names"; exit 1 ;;
+    esac
+    regex=$($k -n "$ns" get servicemonitor node-exporter -o jsonpath='{range .spec.endpoints[0].metricRelabelings[*]}{.regex}{"\n"}{end}')
+    echo "$regex" | grep -q 'node_infiniband_' || { echo "ServiceMonitor keep regex has no node_infiniband_"; exit 1; }
+    echo "$regex" | grep -q 'node_rdma_link_layer' || { echo "ServiceMonitor keep regex has no node_rdma_link_layer"; exit 1; }
+    labels=$($k -n "$ns" get servicemonitor node-exporter -o jsonpath='{.spec.endpoints[0].relabelings[*].targetLabel}')
+    case " $labels " in
+      *" node "*) ;;
+      *) echo "ServiceMonitor does not copy the node name into the node label: $labels"; exit 1 ;;
+    esac
+  when: monitoring.ib is defined and monitoring.ib.enabled | default(false) | bool
+
+- name: Monitoring | Replacing node-exporter pods that predate the RDMA sidecar
+  shell: |
+    set -eu
+    ns=kubesphere-monitoring-system
+    k="{{ bin_dir }}/kubectl"
+    want=$($k -n "$ns" get ds node-exporter -o jsonpath='{.spec.template.spec.containers[?(@.name=="node-exporter")].image}')
+    pods=$($k -n "$ns" get pods -l app.kubernetes.io/name=node-exporter -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}')
+    for pod in $pods; do
+      node=$($k -n "$ns" get pod "$pod" -o jsonpath='{.spec.nodeName}')
+      names=$($k -n "$ns" get pod "$pod" -o jsonpath='{.spec.containers[*].name}')
+      image=$($k -n "$ns" get pod "$pod" -o jsonpath='{.spec.containers[?(@.name=="node-exporter")].image}')
+      case " $names " in
+        *" rdma-link-layer "*) has=1 ;;
+        *) has=0 ;;
+      esac
+      if [ "$has" = 1 ] && [ "$image" = "$want" ]; then
+        echo "keep $pod on $node"
+        continue
+      fi
+      echo "replace $pod on $node (image=$image want=$want)"
+      $k -n "$ns" delete pod "$pod" --wait=true --timeout=180s
+      i=0
+      ready=""
+      while [ "$i" -lt 36 ]; do
+        ready=$($k -n "$ns" get pods -l app.kubernetes.io/name=node-exporter --field-selector spec.nodeName="$node" -o jsonpath='{range .items[*]}{.status.phase}{" "}{range .status.containerStatuses[*]}{.ready}{" "}{end}{"\n"}{end}' || true)
+        if echo "$ready" | grep -q 'Running true true true'; then
+          break
+        fi
+        i=$((i + 1))
+        sleep 5
+      done
+      echo "$ready" | grep -q 'Running true true true'
+    done
   when: monitoring.ib is defined and monitoring.ib.enabled | default(false) | bool

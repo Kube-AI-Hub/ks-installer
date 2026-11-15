@@ -101,7 +101,9 @@ spec:
         command:
         - /bin/sh
         - -c
-        image: kube-ai-hub/busybox:latest
+        # generate_manifests overwrites this file from the j2, which renders
+        # busybox_repo:busybox_tag. This copy is only the pre-template snapshot.
+        image: kube-ai-hub/busybox:1.37.0
         name: rdma-link-layer
         resources:
           limits:

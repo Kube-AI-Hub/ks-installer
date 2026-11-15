@@ -103,7 +103,12 @@ spec:
         command:
         - /bin/sh
         - -c
-        image: {{ node_exporter_textfile_image | default("kube-ai-hub/busybox:latest") }}
+        # Registry-qualified. The old default "kube-ai-hub/busybox:latest" has no
+        # registry, so a cluster that only pulls from its local Harbor cannot
+        # start the sidecar. busybox_repo/busybox_tag are the image the download
+        # role already mirrors (dockerhub.kubekey.local/kube-ai-hub/busybox:1.37.0
+        # on the local-registry sites).
+        image: {{ node_exporter_textfile_image | default(busybox_repo ~ ':' ~ busybox_tag) }}
         name: rdma-link-layer
         resources:
           limits:
