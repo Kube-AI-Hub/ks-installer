@@ -7,5 +7,9 @@
     - "ks-istio-monitoring"
 
 - name: Monitoring | Installing ks-istio monitoring
-  shell: >
-    {{ bin_dir }}/kubectl apply -f {{ kubesphere_dir }}/ks-istio-monitoring --force
+  shell: |
+    set -e
+    DIR="{{ kubesphere_dir }}/ks-istio-monitoring"
+    # macOS tar copies leave AppleDouble files; kubectl cannot parse them.
+    find "$DIR" -name '._*' -delete
+    {{ bin_dir }}/kubectl apply -f "$DIR" --force

@@ -69,10 +69,12 @@
     >  {{ kubesphere_dir }}/servicemesh/istio/profile.yaml
 
 - name: servicemesh | Keep the previous injector revision-scoped
-  ignore_errors: true
   shell: >
     {{ bin_dir }}/kubectl patch mutatingwebhookconfiguration istio-sidecar-injector-1-14-6 --type=json
     -p='[{"op":"add","path":"/webhooks/1/objectSelector/matchExpressions/-","value":{"key":"istio.io/rev","operator":"In","values":["1-14-6"]}}]'
+  register: istio_old_injector
+  failed_when: false
+  changed_when: istio_old_injector.rc == 0
 
 - name: servicemesh | Installing istiod-{{ istio_tag }}
   shell: >
@@ -118,9 +120,11 @@
   when: "'errors occurred during operation' not in istio_result.stderr"
 
 - name: servicemesh | Removing istiod 1.14
-  ignore_errors: true
   shell: >
     {{ kubesphere_dir }}/servicemesh/istio/istio-{{ istio_tag }}/bin/istioctl uninstall --revision=1-14-6 -y
+  register: istio_old_uninstall
+  failed_when: false
+  changed_when: istio_old_uninstall.rc == 0
   when: "'errors occurred during operation' not in istio_result.stderr"
 
 - import_tasks: jaeger-install.yaml

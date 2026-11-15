@@ -245,6 +245,9 @@ jaeger_query_repo: "{{ base_repo }}{{ namespace_override | default('kube-ai-hub'
 jaeger_query_tag: 1.62.0
 jaeger_es_cleaner_repo: "{{ base_repo }}{{ namespace_override | default('kube-ai-hub') }}/jaegertracing/jaeger-es-index-cleaner"
 jaeger_es_cleaner_tag: 1.62.0
+# Jaeger 1.62 still starts an agent sidecar, but that tag was never published.
+jaeger_agent_repo: "{{ base_repo }}{{ namespace_override | default('kube-ai-hub') }}/jaegertracing/jaeger-agent"
+jaeger_agent_tag: 1.57.0
 # Kiali 2.31+ is tested with Istio 1.31. 2.34 is the current release in that line.
 kiali_operator_repo: "{{ base_repo }}{{ namespace_override | default('kube-ai-hub') }}/kiali-operator"
 kiali_operator_chart_version: "2.34.1"
@@ -883,6 +886,12 @@ images:
     repo: "{{ jaeger_es_cleaner_repo }}"
     tag: "{{ jaeger_es_cleaner_tag }}"
     sha256: "{{ jaeger_es_cleaner_checksum|default(None) }}"
+    group: "istio-images"
+
+  jaeger_agent:
+    repo: "{{ jaeger_agent_repo }}"
+    tag: "{{ jaeger_agent_tag }}"
+    sha256: "{{ jaeger_agent_checksum|default(None) }}"
     group: "istio-images"
 
   kiali_operator:
