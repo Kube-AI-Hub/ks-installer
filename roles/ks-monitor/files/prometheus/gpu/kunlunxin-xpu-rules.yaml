@@ -20,7 +20,7 @@ spec:
     - record: container:gpu_allocated:count
       expr: |
         sum by (namespace, pod, container) (
-          kube_pod_container_resource_requests{resource="baidu_com_xpu", unit="integer"}
+          kube_pod_container_resource_requests{resource="kunlunxin_com_xpu", unit="integer"}
           * on (namespace, pod) group_left() (kube_pod_status_phase{phase=~"Pending|Running"} > 0)
         )
       labels:
