@@ -70,7 +70,11 @@ spec:
         resources:
           limits:
             cpu: 1000m
-            memory: 1000Mi
+            # Must stay above maxmemory in the ConfigMap (1gb): Redis needs
+            # headroom over the limit for fragmentation, AOF/RDB buffers and
+            # the replication backlog. A 1000Mi limit with maxmemory 1gb would
+            # get the container OOMKilled before Redis ever evicts anything.
+            memory: 1536Mi
           requests:
             cpu: 20m
             memory: 100Mi
