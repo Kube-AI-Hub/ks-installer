@@ -7,10 +7,15 @@ metadata:
     version: {{ .Chart.AppVersion }}
   name: ks-controller-manager
 spec:
+  # Recreate, not RollingUpdate. The manager serves the users.iam webhook on
+  # :8443 and is pinned to one node by the anti-affinity below, so a rolling
+  # update starts the replacement while the old pod still holds the port. The
+  # new pod then dies with "listen tcp :8443: bind: address already in use"
+  # (exit 255), the old one keeps serving, and the cycle repeats. With
+  # failurePolicy: Fail that also fails every user write. Stopping the old pod
+  # first costs a few seconds of webhook downtime and removes the flap.
   strategy:
-    rollingUpdate:
-      maxSurge: 0
-    type: RollingUpdate
+    type: Recreate
   progressDeadlineSeconds: 600
   replicas: {{ .Values.replicaCount }}
   revisionHistoryLimit: 10
