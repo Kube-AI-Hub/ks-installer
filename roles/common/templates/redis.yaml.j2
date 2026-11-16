@@ -150,6 +150,13 @@ data:
   redis.conf: |
     requirepass REDIS_PASSWORD
     masterauth REDIS_PASSWORD
+    # This instance is shared: ks-apiserver keeps its access-token cache here
+    # (kube-server/pkg/simple/client/cache) and csghub-server uses it for
+    # distributed locks and LFS sync progress (builder/store/cache). Do not
+    # lower maxmemory back to the old 256mb and do not switch the policy to
+    # allkeys-lru: csghub's lock/progress keys mostly have no TTL, so
+    # volatile-lru leaves them alone and evicts only expiring token keys.
+    #
     # Persist the token cache across restarts. Without these, Redis runs with
     # the compiled-in defaults of the image, and redis:8 dropped the implicit
     # RDB snapshot, so every restart would drop all sessions and every user
@@ -173,7 +180,10 @@ data:
     # rewritten constantly.
     auto-aof-rewrite-percentage 100
     auto-aof-rewrite-min-size 64mb
-    maxmemory 256mb
+    # csghub's locks and sync progress add a few MB on top of the token cache;
+    # 1gb keeps a wide margin over the observed ~5MB while still bounding the
+    # process.
+    maxmemory 1gb
     # Never evict a session key silently: with allkeys-lru a full cache would
     # drop random sessions. volatile-lru only evicts keys that have a TTL, and
     # token keys do, so this keeps normal sessions while still bounding memory.
