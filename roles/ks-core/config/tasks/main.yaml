@@ -210,13 +210,33 @@
   when: >-
     (common.redis is defined and common.redis.enabled is defined and common.redis.enabled) or (enableHA is defined and enableHA | bool)
 
+# Sync the redis password from redis-secret into kubesphere-config.
+#
+# Written as a small script piped to python3 rather than a sed one-liner: the
+# previous version built a JSON patch by string concatenation inside a shell
+# command, and Ansible failed to parse the quotes ("failed at splitting
+# arguments, either an unbalanced jinja2 block or quotes"). Doing the replace and
+# the JSON encoding in one process keeps the quoting out of the playbook.
 - name: Redis | Update kubesphere-config with redis password
-  shell: >-
-    CURRENT=$({{ bin_dir }}/kubectl get cm kubesphere-config -n kubesphere-system -o jsonpath='{.data.kubesphere\\.yaml}') && \
-    NEW=$(echo "$CURRENT" | sed "s/KUBESPHERE_CACHE_OPTIONS_PASSWORD/{{ redis_password.stdout }}/g") && \
-    {{ bin_dir }}/kubectl patch cm kubesphere-config -n kubesphere-system --type merge -p "{\\"data\\":{\\"kubesphere.yaml\\": \"\"" + "$(echo \"$NEW\" | {{ bin_dir }}/python3 -c 'import sys,json; print(json.dumps(sys.stdin.read())[1:-1])')" + "\"" + }}"
+  shell: |
+    set -eu
+    k="{{ bin_dir }}/kubectl"
+    pw=$($k get secret redis-secret -n kubesphere-system -o jsonpath='{.data.auth}' | base64 -d)
+    if [ -z "$pw" ]; then
+      echo "redis-secret has no auth key"; exit 1
+    fi
+    $k get cm kubesphere-config -n kubesphere-system -o jsonpath='{.data.kubesphere\.yaml}' \
+      | REDIS_PASSWORD="$pw" {{ bin_dir }}/python3 -c '
+import json, os, sys
+pw = os.environ["REDIS_PASSWORD"]
+data = sys.stdin.read()
+if "KUBESPHERE_CACHE_OPTIONS_PASSWORD" in data:
+    data = data.replace("KUBESPHERE_CACHE_OPTIONS_PASSWORD", pw)
+    print(json.dumps({"data": {"kubesphere.yaml": data}}))
+' | { read -r patch && [ -n "$patch" ] && $k patch cm kubesphere-config -n kubesphere-system --type merge -p "$patch" || echo "no placeholder left to replace"; }
   when: >-
     redis_password is defined and redis_password.stdout is defined and redis_password.stdout != ""
-  ignore_errors: true
+  register: redis_config_patch
+  failed_when: redis_config_patch.rc != 0
 
 - import_tasks: ks-restart.yaml

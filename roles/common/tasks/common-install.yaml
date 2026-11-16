@@ -1,13 +1,18 @@
-- name: KubeAIHub | Checking KubeSphere Config is Exists
+- name: KubeAIHub | Checking whether Redis is already running
   shell: >
-    {{ bin_dir }}/kubectl get secret -n kubesphere-system | grep "redis-secret" | wc -l
-  register: redis_secret_exist
+    {{ bin_dir }}/kubectl -n kubesphere-system get deployment redis
+    -o jsonpath='{.status.availableReplicas}' 2>/dev/null | grep -q '^[1-9]' && echo running || echo absent
+  register: redis_running
+  changed_when: false
 
+# Deploy when Redis is wanted but no ready replica exists. This used to also
+# require that redis-secret be absent, so once the secret existed an upgrade
+# could never repair or reconfigure Redis (and the secret is created by this very
+# task on first run).
 - import_tasks: redis-install.yaml
   when:
     - (common.redis is defined and common.redis.enabled is defined and common.redis.enabled) or (enableHA is defined and enableHA)
-    - "status.redis is not defined or status.redis.status is not defined or status.redis.status != 'enabled'"
-    - redis_secret_exist.stdout == "0"
+    - redis_running.stdout | default('absent') == 'absent'
 
 - import_tasks: openldap-install.yaml
   when:

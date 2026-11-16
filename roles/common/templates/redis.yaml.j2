@@ -147,6 +147,34 @@ data:
   redis.conf: |
     requirepass REDIS_PASSWORD
     masterauth REDIS_PASSWORD
+    # Persist the token cache across restarts. Without these, Redis runs with
+    # the compiled-in defaults of the image, and redis:8 dropped the implicit
+    # RDB snapshot, so every restart would drop all sessions and every user
+    # would have to log in again.
+    #
+    # dir is the volume mount of the redis container; the Deployment mounts the
+    # PVC at /data (subPath redis-data).
+    dir /data
+    # RDB: snapshot after 15 min if at least one key changed, after 5 min for
+    # ten changes, after 1 min for ten thousand. Token keys are short-lived, so
+    # the first two cover steady state.
+    save 900 1
+    save 300 10
+    save 60 10000
+    rdbcompression yes
+    rdbchecksum yes
+    # AOF on top of RDB: an append-only file survives a crash between snapshots.
+    appendonly yes
+    appendfsync everysec
+    # Keep the log small enough that recovery stays quick; tokens are small and
+    # rewritten constantly.
+    auto-aof-rewrite-percentage 100
+    auto-aof-rewrite-min-size 64mb
+    maxmemory 256mb
+    # Never evict a session key silently: with allkeys-lru a full cache would
+    # drop random sessions. volatile-lru only evicts keys that have a TTL, and
+    # token keys do, so this keeps normal sessions while still bounding memory.
+    maxmemory-policy volatile-lru
 
 ---
 
