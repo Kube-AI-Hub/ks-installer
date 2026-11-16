@@ -69,7 +69,11 @@ spec:
       restartPolicy: Always
       schedulerName: default-scheduler
       serviceAccountName: {{ include "ks-core.serviceAccountName" . }}
-      terminationGracePeriodSeconds: 30
+      # Must exceed the manager's GracefulShutdownTimeout (120s in server.go).
+      # With the default 30 the manager is still waiting on leader-election
+      # runnables when kubelet sends SIGKILL, and the pod restarts instead of
+      # shutting down cleanly.
+      terminationGracePeriodSeconds: 150
       volumes:
       - name: kubesphere-config
         configMap:
