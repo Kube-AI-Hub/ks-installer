@@ -156,13 +156,19 @@ console:
   #    emptyDir: {}
 
 controller:
+  # The controller manager answers its own validating webhook
+  # (`validating-cluster.kubesphere.io`, failurePolicy: Fail), so its limits decide
+  # whether cluster writes work at all. At 1 CPU / 2Gi it sat pinned at the ceiling
+  # with 93% of scheduling periods throttled and a ~967MB live heap; TLS handshakes
+  # to the webhook timed out and every cluster edit failed with a 500 that named the
+  # webhook instead of this pod. Measured after the raise: 5m / 157Mi at rest.
   resources:
     limits:
-      cpu: 1
-      memory: 2Gi
+      cpu: 4
+      memory: 4Gi
     requests:
-      cpu: 30m
-      memory: 50Mi
+      cpu: 200m
+      memory: 1Gi
 
   extraVolumeMounts: []
   ## Additional volumeMounts to the controller container.

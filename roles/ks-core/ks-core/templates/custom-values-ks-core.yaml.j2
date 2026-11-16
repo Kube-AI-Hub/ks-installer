@@ -60,11 +60,11 @@ apiserver:
 controller:
   resources:
     limits:
-      cpu: {{ common.core.controllerManager.resources.limits.cpu | default('1') }}
-      memory: {{ common.core.controllerManager.resources.limits.memory | default('2Gi') }}
+      cpu: {{ common.core.controllerManager.resources.limits.cpu | default('4') }}
+      memory: {{ common.core.controllerManager.resources.limits.memory | default('4Gi') }}
     requests:
-      cpu: {{ common.core.controllerManager.resources.requests.cpu | default('30m') }}
-      memory: {{ common.core.controllerManager.resources.requests.memory | default('50Mi') }}
+      cpu: {{ common.core.controllerManager.resources.requests.cpu | default('200m') }}
+      memory: {{ common.core.controllerManager.resources.requests.memory | default('1Gi') }}
 {% if (common.redis is defined and common.redis.enabled is defined and common.redis.enabled) or (enableHA is defined and enableHA | bool) %}
 env:
 - name: KUBESPHERE_CACHE_OPTIONS_PASSWORD
