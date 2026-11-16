@@ -288,6 +288,18 @@
   retries: 3
   delay: 10
 
+# The chart hardcodes the built-in default Jenkins token, so a regression here
+# only shows up as a crash-looping controller hours later. Assert the token the
+# cluster actually holds, and fail the play with the reason instead.
+- name: ks-devops | Checking the Jenkins token is not the chart default
+  shell: >
+    {{ bin_dir }}/kubectl -n kubesphere-devops-system get cm devops-config
+    -o jsonpath='{.data.kubesphere\.yaml}'
+    | grep -c '119d76305a05e7a2a65d096f71feb77921' || true
+  register: devops_default_token
+  changed_when: false
+  failed_when: devops_default_token.stdout | int > 0
+
 - name: ks-devops | Labelling devops namespaces as system workspace
   shell: |
     {{ bin_dir }}/kubectl label --overwrite namespaces {{ item }} kubesphere.io/workspace=system-workspace
