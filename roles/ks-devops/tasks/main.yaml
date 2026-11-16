@@ -271,6 +271,14 @@
       CASC_JENKINS_CONFIG=/var/jenkins_home/casc_configs/jenkins.yaml
     {{ bin_dir }}/kubectl -n kubesphere-devops-system rollout status deploy/devops-jenkins --timeout=15m
     {{ bin_dir }}/kubectl -n kubesphere-devops-system rollout status deploy/devops-apiserver --timeout=5m
+
+    # The chart renders the built-in default Jenkins token into devops-config on
+    # every upgrade, and init-config only runs when the controller pod is
+    # created. An upgrade that leaves the pod in place therefore keeps the
+    # default token, and the controller crash-loops with "the token of the
+    # Jenkins needs to update" (Options.Validate rejects DefaultAdminPassword).
+    # Recreate the pod so the init container regenerates the token.
+    {{ bin_dir }}/kubectl -n kubesphere-devops-system delete pod -l devops.kubesphere.io/component=controller --ignore-not-found
     {{ bin_dir }}/kubectl -n kubesphere-devops-system rollout status deploy/devops-controller --timeout=5m
     {{ bin_dir }}/kubectl -n kubesphere-devops-system rollout status statefulset/s2ioperator --timeout=5m
 
