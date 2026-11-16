@@ -139,6 +139,9 @@ apiVersion: v1
 kind: ConfigMap
 metadata:
   name: redis-configmap
+  # Without this the ConfigMap lands in the kubectl default namespace and the
+  # Deployment's volume mount in kubesphere-system never resolves.
+  namespace: kubesphere-system
   labels:
     app: redis
     tier: database
