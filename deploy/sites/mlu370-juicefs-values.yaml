@@ -1,0 +1,82 @@
+# mlu370 site (single node njc-0f06-ai02-ds4) overlay for the juicefs chart.
+#
+#   helm upgrade --install juicefs roles/common/files/juicefs \
+#     -n kubesphere-system -f deploy/sites/mlu370-juicefs-values.yaml
+#
+# Same reason as the A100 overlay: the running release must be reproducible from
+# the repo. The site was first installed from values that lived only on the node,
+# and the hand-written file dropped `nodeExtraArgs: [--enable-manager=true]` from
+# roles/common/templates/juicefs-values.yaml.j2. Without it the node plugin never
+# reclaims mount pods, so every deleted PVC left a mount pod stuck in Terminating
+# on `juicefs.com/finalizer` (16 had piled up before it was noticed).
+#
+# Secrets are NOT here. `volume.accessKey` / `volume.secretKey` / `volume.metaurl`
+# come from the installed release; re-render them from the ks-minio Secret and the
+# juicefs-metadb Secret, or pass them with --set at upgrade time:
+#
+#   AK=$(kubectl -n kubesphere-system get secret ks-minio -o jsonpath='{.data.accesskey}' | base64 -d)
+#   SK=$(kubectl -n kubesphere-system get secret ks-minio -o jsonpath='{.data.secretkey}' | base64 -d)
+#   PW=$(kubectl -n kubesphere-system get secret juicefs-metadb -o jsonpath='{.data.POSTGRES_PASSWORD}' | base64 -d)
+
+imageRegistry: watering-ai-registry.cn-shanghai.cr.aliyuncs.com/kube-ai-hub
+
+image:
+  repository: juicedata/juicefs-csi-driver
+  tag: v0.27.0
+  pullPolicy: IfNotPresent
+
+kubectlImage:
+  repository: kubectl
+  tag: v1.33.4-kah
+
+mountImage:
+  repository: juicedata/mount
+  tag: ce-v1.2.0
+  pullPolicy: IfNotPresent
+
+storageClass:
+  name: juicefs-shared
+  reclaimPolicy: Retain
+  volumeBindingMode: Immediate
+  allowVolumeExpansion: true
+
+volume:
+  name: kubeaihub
+  storage: s3
+  # Data blocks live in the KubeSphere-layer MinIO, not in the csghub namespace.
+  bucket: "http://ks-minio.kubesphere-system.svc:9000/jfs"
+  secure: false
+  # accessKey / secretKey / metaurl: see the header.
+
+node:
+  kubeletDir: /var/lib/kubelet
+  # Node-local block cache on the data disk; must exceed the largest model.
+  cacheDir: /srv/kubeaihub/juicefs-cache
+  cacheSize: "100G"
+  prefetch: 8
+  bufferSize: "2048"
+  freeSpaceRatio: "0.1"
+
+driverOptions:
+  logLevel: 5
+  mountPod: true
+  # JuiceFS serves reads from the mount pod, so this is the throughput ceiling
+  # for every workload on the node using this class.
+  mountPodCpu: "16"
+  mountPodMemory: 5Gi
+  # Stage writes locally; MinIO on one disk ingests slowly.
+  mountOptions:
+    - writeback
+  metricsAddr: "0.0.0.0:9567"
+  # No PodMonitor here: this cluster has no prometheus-operator watching the
+  # csghub namespace. Turn it on together with a working scrape Secret.
+  podMonitor: false
+
+# Makes the node plugin reclaim mount pods and clear their finalizer. Not
+# optional -- see the header.
+nodeExtraArgs:
+  - --enable-manager=true
+
+# Single node: one mount pod, one scrape target.
+storageNodes:
+  - 10.1.37.18
