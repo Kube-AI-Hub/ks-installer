@@ -1,10 +1,15 @@
 ---
 devops:
   jenkinsVolumeSize: "16Gi"
-  jenkinsMemoryLim: "{{ jenkins_memory_lim |default('4Gi') }}"
+  # JavaOpts sets -XX:MaxRAMPercentage=70, so the heap is sized from the
+  # container limit, not the request. Leaving both at 4Gi gives Jenkins a ~2.8Gi
+  # heap while the role map alone (one sid per KubeSphere user) is ~126KB of
+  # config.xml to hold in memory, and any burst above it is an OOM kill. Keep
+  # the request low enough to schedule and the limit high enough to grow.
+  jenkinsMemoryLim: "{{ jenkins_memory_lim |default('8Gi') }}"
   jenkinsMemoryReq: "{{ jenkins_memory_req |default('4Gi') }}"
   jenkinsCpuReq: "{{ jenkins_cpu_req |default('0.5') }}"
-  jenkinsCpuLim: "{{ jenkins_cpu_lim |default('1') }}"
+  jenkinsCpuLim: "{{ jenkins_cpu_lim |default('2') }}"
 
 
 EMAIL_SMTP_HOST: mail.example.com
