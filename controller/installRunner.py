@@ -550,12 +550,64 @@ def generateConfig(api):
 # Migrate cluster configuration
 
 
+# The installer image ships deploy/cluster-configuration.yaml as the reference
+# spec. Sites that were built by hand (mlu370) never created the CR, so the
+# installer had nothing to act on. Read that template when the CR is missing.
+CLUSTER_CONFIGURATION_TEMPLATE = "/kubesphere/installer/deploy/cluster-configuration.yaml"
+
+
+def _seed_cluster_configuration():
+    """Return a ClusterConfiguration built from the shipped template, or None.
+
+    The template is the same file an operator would `kubectl apply` by hand, so
+    seeding from it gives the cluster a spec identical to the documented one
+    instead of an empty object that no component can be enabled through.
+    """
+    path = os.environ.get("CLUSTER_CONFIGURATION_TEMPLATE", CLUSTER_CONFIGURATION_TEMPLATE)
+    try:
+        import yaml
+        with open(path, "r", encoding="utf-8") as f:
+            docs = [d for d in yaml.safe_load_all(f) if d]
+    except Exception as e:
+        logging.error("cannot read the ClusterConfiguration template %s: %s", path, e)
+        return None
+
+    for doc in docs:
+        if doc.get("kind") != "ClusterConfiguration":
+            continue
+        # Keep the identity of the object the hook watches.
+        doc.setdefault("metadata", {})
+        doc["metadata"]["name"] = "ks-installer"
+        doc["metadata"]["namespace"] = "kubesphere-system"
+        doc["metadata"].setdefault("labels", {})["version"] = cluster_configuration["metadata"]["labels"]["version"]
+        doc["metadata"].setdefault("annotations", {})["seeded-from"] = path
+        doc.setdefault("spec", {})
+        logging.info("seeding ClusterConfiguration from %s", path)
+        return doc
+
+    logging.error("no ClusterConfiguration document in %s", path)
+    return None
+
+
 def generate_new_cluster_configuration(api):
     global old_cluster_configuration
     upgrade_flag = False
     try:
         old_cluster_configuration = get_cluster_configuration(api)
     except BaseException:
+        # No ClusterConfiguration yet. This used to exit(0), which left the
+        # installer spinning forever on a cluster whose CR was never created by
+        # hand (mlu370): every hook fired, nothing was installed, and there was
+        # no way to enable a component through `spec`. Seed the object from the
+        # template shipped in the image instead, then stop so the next start
+        # takes the normal path with a real spec.
+        seed = _seed_cluster_configuration()
+        if seed is None:
+            klog_line = "no ClusterConfiguration and no template to seed it from; leaving the cluster untouched"
+            logging.error(klog_line)
+            exit(0)
+        create_cluster_configuration(api, seed)
+        logging.info("Seeded ClusterConfiguration from %s", seed.get("metadata", {}).get("annotations", {}).get("seeded-from"))
         exit(0)
 
     cluster_configuration_spec = old_cluster_configuration.get('spec')
