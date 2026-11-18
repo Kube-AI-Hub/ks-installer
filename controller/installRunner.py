@@ -556,7 +556,36 @@ def generateConfig(api):
 CLUSTER_CONFIGURATION_TEMPLATE = "/kubesphere/installer/deploy/cluster-configuration.yaml"
 
 
-def _seed_cluster_configuration():
+def _infer_local_registry(api):
+    """Return the registry this cluster already pulls its own images from.
+
+    The template leaves local_registry empty, and an empty value makes the
+    download role render bare names like `kube-ai-hub/metrics-server`, which
+    then resolve against Docker Hub and fail on an offline cluster. The
+    cluster's own control-plane images already point at the right registry, so
+    read it from there rather than asking the operator to restate it.
+    """
+    try:
+        apps = client.AppsV1Api()
+        for ns, name in (("kubesphere-system", "ks-apiserver"),
+                         ("kubesphere-system", "ks-controller-manager"),
+                         ("kubesphere-system", "ks-console")):
+            try:
+                d = apps.read_namespaced_deployment(name, ns)
+            except BaseException:
+                continue
+            image = d.spec.template.spec.containers[0].image
+            first = image.split("/")[0]
+            # A registry host always has a dot or a port; a bare path segment
+            # like "kube-ai-hub" is a namespace, not a registry.
+            if "." in first or ":" in first:
+                return first
+    except BaseException as e:
+        logging.warning("cannot infer the local registry: %s", e)
+    return ""
+
+
+def _seed_cluster_configuration(api=None):
     """Return a ClusterConfiguration built from the shipped template, or None.
 
     The template is the same file an operator would `kubectl apply` by hand, so
@@ -582,6 +611,19 @@ def _seed_cluster_configuration():
         doc["metadata"].setdefault("labels", {})["version"] = cluster_configuration["metadata"]["labels"]["version"]
         doc["metadata"].setdefault("annotations", {})["seeded-from"] = path
         doc.setdefault("spec", {})
+
+        # Never seed an empty registry: the download role would render image
+        # names without a host and every pull would hit Docker Hub.
+        if not doc["spec"].get("local_registry") and api is not None:
+            inferred = _infer_local_registry(api)
+            if inferred:
+                doc["spec"]["local_registry"] = inferred
+                doc["metadata"]["annotations"]["inferred-registry"] = inferred
+                logging.info("inferred local_registry %s from the running control plane", inferred)
+            else:
+                logging.warning("no local_registry in the template and none could be inferred; "
+                                "set spec.local_registry before enabling components")
+
         logging.info("seeding ClusterConfiguration from %s", path)
         return doc
 
@@ -601,7 +643,7 @@ def generate_new_cluster_configuration(api):
         # no way to enable a component through `spec`. Seed the object from the
         # template shipped in the image instead, then stop so the next start
         # takes the normal path with a real spec.
-        seed = _seed_cluster_configuration()
+        seed = _seed_cluster_configuration(api)
         if seed is None:
             klog_line = "no ClusterConfiguration and no template to seed it from; leaving the cluster untouched"
             logging.error(klog_line)
