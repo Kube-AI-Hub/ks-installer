@@ -47,7 +47,10 @@ spec:
               memory: 128Mi
               cpu: 100m
             limits:
-              memory: 256Mi
+              # tower holds one HTTP client per agent connection and buffers every
+              # proxied request; 256Mi was tight enough to be a risk once a lossy
+              # tunnel makes requests queue (mlu370 -> A100, 2026-11-18).
+              memory: 512Mi
               cpu: 500m
       serviceAccountName: kubesphere
 {% if multicluster.affinity is defined and multicluster.affinity is not none %}

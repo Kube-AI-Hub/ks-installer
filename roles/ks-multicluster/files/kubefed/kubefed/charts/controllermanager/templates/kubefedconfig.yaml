@@ -14,10 +14,22 @@ spec:
     retryPeriod: {{ .Values.leaderElectRetryPeriod | default "5s" | quote }}
     resourceLock: {{ .Values.leaderElectResourceLock | default "configmaps" | quote }}
   clusterHealthCheck:
-    period: {{ .Values.clusterHealthCheckPeriod | default "10s" | quote }}
-    failureThreshold: {{ .Values.clusterHealthCheckFailureThreshold | default 3 }}
-    successThreshold: {{ .Values.clusterHealthCheckSuccessThreshold | default 1 }}
-    timeout: {{ .Values.clusterHealthCheckTimeout | default "3s" | quote }}
+    {{- /*
+     * These keys live under `controllermanager:` in the parent chart's values.yaml, but
+     * the template originally read them from the root — where they are always empty — so
+     * `default` always won and every installation silently ran with 10s/3s no matter what
+     * was configured.
+     *
+     * This template renders in the **subchart**, where `.Values` is the subchart's own
+     * scope: a parent-level map is not addressable as `.Values.controllermanager` (it is a
+     * nil pointer, not an empty map), hence `index` with a fallback to the root scope for
+     * the older spelling. Missing keys stay nil, which is what `default` expects.
+     */}}
+    {{- $cm := index .Values "controllermanager" | default dict }}
+    period: {{ index $cm "clusterHealthCheckPeriod" | default .Values.clusterHealthCheckPeriod | default "10s" | quote }}
+    failureThreshold: {{ index $cm "clusterHealthCheckFailureThreshold" | default .Values.clusterHealthCheckFailureThreshold | default 3 }}
+    successThreshold: {{ index $cm "clusterHealthCheckSuccessThreshold" | default .Values.clusterHealthCheckSuccessThreshold | default 1 }}
+    timeout: {{ index $cm "clusterHealthCheckTimeout" | default .Values.clusterHealthCheckTimeout | default "3s" | quote }}
   syncController:
     maxConcurrentReconciles: {{ .Values.syncController.maxConcurrentReconciles | default 1 }}
     adoptResources: {{ .Values.syncController.adoptResources | default "Enabled" | quote }}

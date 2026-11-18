@@ -62,6 +62,27 @@
       shell: >
         {{ bin_dir }}/kubectl label namespace kube-federation-system kubesphere.io/workspace=system-workspace --overwrite
 
+    # KubeFedConfig is read once, at controller-manager startup: the health check period,
+    # timeout and thresholds are copied into the controller options before the controllers
+    # start (cmd/controller-manager/app/controller-manager.go). `helm upgrade` therefore
+    # only rewrites the CR and leaves the running process on the old values, which is
+    # exactly the silent no-op that made a raised timeout look broken.
+    #
+    # The rollout is unconditional rather than gated on the values changing: helm does not
+    # record whether the CR body actually differed, and a restart of this Deployment is
+    # cheap (leader election hands over in seconds) next to a silently stale config.
+    - name: Kubefed | Restarting controller manager to apply KubeFedConfig
+      shell: >
+        {{ bin_dir }}/kubectl -n kube-federation-system rollout restart deployment/kubefed-controller-manager
+      register: kubefed_rollout
+      failed_when: false
+
+    - name: Kubefed | Waiting for controller manager to become ready
+      shell: >
+        {{ bin_dir }}/kubectl -n kube-federation-system rollout status deployment/kubefed-controller-manager --timeout=300s
+      register: kubefed_rollout_status
+      failed_when: false
+
 
 - name: KubeSphere | Checking kubefed-admission-webhook status
   wait_for:

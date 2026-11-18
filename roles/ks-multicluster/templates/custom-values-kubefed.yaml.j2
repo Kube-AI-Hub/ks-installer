@@ -6,8 +6,7 @@
 ##
 controllermanager:
 {% if multicluster.affinity is defined and multicluster.affinity is not none %}
-  commonAffinity:
-    {{ multicluster.affinity | to_nice_yaml(indent=2) | indent(4) }}
+  commonAffinity:    {{ multicluster.affinity | to_nice_yaml(indent=2) | indent(4) }}
 {% elif affinity is defined and affinity is not none %}
   commonAffinity:
     {{ affinity | to_nice_yaml(indent=2) | indent(4) }}
@@ -43,6 +42,32 @@ controllermanager:
     repository: {{ kubefed_repo }}
     image: {{ kubefed_image }}
     tag: {{ kubefed_image_tag }}
+  # Health checking a member cluster that is reached through the tower agent.
+  #
+  # The chart defaults (period 10s / timeout 3s / failureThreshold 3) assume a low-latency
+  # link. A proxy-mode member is reached over the tower tunnel, which crosses the public
+  # internet: measured on mlu370 -> A100 (2026-11-18) one round trip is 60ms with 11-27%
+  # packet loss. A /healthz probe that answers in 5ms on a LAN regularly exceeded 3s
+  # there, so KubeFedCluster/<name> was marked Offline, Cluster/<name> flipped
+  # Ready=False, and every cluster-scoped API answered 500 `cluster <name> is not ready`
+  # until the next successful probe — the console then showed an empty overview and
+  # retried 30s later.
+  #
+  # These keys are read from `controllermanager.*` (see the chart's values.yaml and
+  # charts/controllermanager/templates/kubefedconfig.yaml).
+  #
+  # They are consumed by the kubefed controller manager **at startup**
+  # (kubefed/cmd/controller-manager/app/controller-manager.go copies them into the
+  # controller options before any controller runs), so tasks/main.yml rolls that
+  # Deployment after the upgrade; patching the CR alone is a silent no-op.
+  #
+  # `timeout` bounds every request the cluster controller makes to that member (healthz
+  # *and* the ServerVersion probe), so it has to cover both. Outage detection stays
+  # period x failureThreshold.
+  clusterHealthCheckPeriod: {{ multicluster.clusterHealthCheckPeriod | default '10s' }}
+  clusterHealthCheckTimeout: {{ multicluster.clusterHealthCheckTimeout | default '30s' }}
+  clusterHealthCheckFailureThreshold: {{ multicluster.clusterHealthCheckFailureThreshold | default 3 }}
+  clusterHealthCheckSuccessThreshold: {{ multicluster.clusterHealthCheckSuccessThreshold | default 1 }}
   postInstallJob:
     repository: {{ post_install_job_repo }}
     image: {{ post_install_job_image }}
