@@ -44,27 +44,33 @@ controllermanager:
     tag: {{ kubefed_image_tag }}
   # Health checking a member cluster that is reached through the tower agent.
   #
-  # The chart defaults (period 10s / timeout 3s / failureThreshold 3) assume a low-latency
-  # link. A proxy-mode member is reached over the tower tunnel, which crosses the public
-  # internet: measured on mlu370 -> A100 (2026-11-18) one round trip is 60ms with 11-27%
-  # packet loss. A /healthz probe that answers in 5ms on a LAN regularly exceeded 3s
-  # there, so KubeFedCluster/<name> was marked Offline, Cluster/<name> flipped
-  # Ready=False, and every cluster-scoped API answered 500 `cluster <name> is not ready`
-  # until the next successful probe — the console then showed an empty overview and
-  # retried 30s later.
+  # These are built-in defaults, not required configuration: an installation should not
+  # have to know that its member clusters sit behind a tunnel.
+  #
+  # kubefed upstream ships period 10s / timeout 3s, which assumes a LAN. A proxy-mode
+  # member is reached over the tower tunnel and crosses the public internet — measured on
+  # mlu370 -> A100 (2026-11-18): one round trip 60ms, 11-27% packet loss, so a /healthz
+  # probe that answers in 5ms locally regularly exceeded 3s. KubeFedCluster/<name> was
+  # marked Offline, Cluster/<name> flipped Ready=False, and every cluster-scoped API
+  # answered 500 `cluster <name> is not ready` until the next successful probe — the
+  # console then showed an empty overview and retried 30s later.
+  #
+  # 30s period (not 10s) on top of the 30s timeout: the two multiply, so a member that is
+  # briefly unreachable is not probed again while the previous probe is still in flight,
+  # and a tunnel that takes ~10s to deliver a request is not hammered every 10s.
+  # Detection latency for a real outage is period x failureThreshold = 90s, which is the
+  # right trade for a member that is expected to be slow rather than flapping.
   #
   # These keys are read from `controllermanager.*` (see the chart's values.yaml and
-  # charts/controllermanager/templates/kubefedconfig.yaml).
-  #
-  # They are consumed by the kubefed controller manager **at startup**
+  # charts/controllermanager/templates/kubefedconfig.yaml). They are consumed by the
+  # kubefed controller manager **at startup**
   # (kubefed/cmd/controller-manager/app/controller-manager.go copies them into the
   # controller options before any controller runs), so tasks/main.yml rolls that
   # Deployment after the upgrade; patching the CR alone is a silent no-op.
   #
   # `timeout` bounds every request the cluster controller makes to that member (healthz
-  # *and* the ServerVersion probe), so it has to cover both. Outage detection stays
-  # period x failureThreshold.
-  clusterHealthCheckPeriod: {{ multicluster.clusterHealthCheckPeriod | default '10s' }}
+  # *and* the ServerVersion probe), so it has to cover both.
+  clusterHealthCheckPeriod: {{ multicluster.clusterHealthCheckPeriod | default '30s' }}
   clusterHealthCheckTimeout: {{ multicluster.clusterHealthCheckTimeout | default '30s' }}
   clusterHealthCheckFailureThreshold: {{ multicluster.clusterHealthCheckFailureThreshold | default 3 }}
   clusterHealthCheckSuccessThreshold: {{ multicluster.clusterHealthCheckSuccessThreshold | default 1 }}

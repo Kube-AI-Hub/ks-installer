@@ -11,10 +11,18 @@ controllermanager:
   leaderElectLeaseDuration:
   leaderElectRenewDeadline:
   leaderElectRetryPeriod:
-  clusterHealthCheckPeriod:
-  clusterHealthCheckFailureThreshold:
-  clusterHealthCheckSuccessThreshold:
-  clusterHealthCheckTimeout:
+  # Member health check, tuned for a member reached through the tower agent.
+  #
+  # Upstream kubefed defaults (10s period / 3s timeout) assume a LAN. A proxy-mode member
+  # crosses the public internet, where a /healthz that answers in 5ms locally regularly
+  # exceeds 3s (measured on mlu370 -> A100, 2026-11-18: 60ms RTT, 11-27% loss) and the
+  # member is then declared Offline on a single lost packet. These values are the
+  # installer's defaults so an installation needs no configuration to get them right;
+  # an empty value still falls back to upstream in the template.
+  clusterHealthCheckPeriod: 30s
+  clusterHealthCheckTimeout: 30s
+  clusterHealthCheckFailureThreshold: 3
+  clusterHealthCheckSuccessThreshold: 1
   ## Supported options are `configmaps` and `endpoints`
   leaderElectResourceLock:
   syncController:
