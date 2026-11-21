@@ -25,16 +25,19 @@ spec:
      * nil pointer, not an empty map), hence `index` with a fallback to the root scope for
      * the older spelling. Missing keys stay nil, which is what `default` expects.
      *
-     * The final fallback is the installer's tunnel-aware default (30s), not upstream's
+     * The final fallback is the installer's tunnel-aware default (60s), not upstream's
      * LAN default (10s/3s): a 3s timeout declares a proxy-mode member Offline on a single
      * lost packet, so leaving it as the last resort would let a cleared values.yaml key
      * silently reintroduce the bug this template exists to prevent.
+     *
+     * 60s and not 30s: on mlu370 -> A100 the probe kept timing out at 30s and did not
+     * answer at all within 210s, so 30s was bounding a stall rather than a slow reply.
      */}}
     {{- $cm := index .Values "controllermanager" | default dict }}
-    period: {{ index $cm "clusterHealthCheckPeriod" | default .Values.clusterHealthCheckPeriod | default "30s" | quote }}
+    period: {{ index $cm "clusterHealthCheckPeriod" | default .Values.clusterHealthCheckPeriod | default "60s" | quote }}
     failureThreshold: {{ index $cm "clusterHealthCheckFailureThreshold" | default .Values.clusterHealthCheckFailureThreshold | default 3 }}
     successThreshold: {{ index $cm "clusterHealthCheckSuccessThreshold" | default .Values.clusterHealthCheckSuccessThreshold | default 1 }}
-    timeout: {{ index $cm "clusterHealthCheckTimeout" | default .Values.clusterHealthCheckTimeout | default "30s" | quote }}
+    timeout: {{ index $cm "clusterHealthCheckTimeout" | default .Values.clusterHealthCheckTimeout | default "60s" | quote }}
   syncController:
     maxConcurrentReconciles: {{ .Values.syncController.maxConcurrentReconciles | default 1 }}
     adoptResources: {{ .Values.syncController.adoptResources | default "Enabled" | quote }}

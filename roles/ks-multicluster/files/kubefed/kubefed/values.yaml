@@ -19,8 +19,15 @@ controllermanager:
   # member is then declared Offline on a single lost packet. These values are the
   # installer's defaults so an installation needs no configuration to get them right;
   # an empty value still falls back to upstream in the template.
-  clusterHealthCheckPeriod: 30s
-  clusterHealthCheckTimeout: 30s
+  #
+  # 60s rather than 30s: re-measured 2026-11-21 with `?timeout=30s` in force, the probe
+  # failed once a minute for the whole window, and the same probe with no deadline did not
+  # answer in 210s. The link stalls, so 30s was bounding a stall that had not resolved.
+  # A longer timeout does not repair a stalled tunnel — the agent's DNS lookup of the
+  # tower host was failing with `bad address` — it only keeps kubefed from turning a
+  # recoverable stall into a state change.
+  clusterHealthCheckPeriod: 60s
+  clusterHealthCheckTimeout: 60s
   clusterHealthCheckFailureThreshold: 3
   clusterHealthCheckSuccessThreshold: 1
   ## Supported options are `configmaps` and `endpoints`

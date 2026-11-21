@@ -537,12 +537,25 @@ spec:
     # A proxy-mode member is reached over the tower tunnel and crosses the public
     # internet; kubefed's upstream default (10s period / 3s timeout) assumes a LAN and
     # declares such a member Offline on a single lost packet. The installer therefore
-    # ships 30s period / 30s timeout as its default, so an installation needs no
+    # ships 60s period / 60s timeout as its default, so an installation needs no
     # configuration to get it right.
     #
+    # Why 60s rather than 30s (mlu370 -> A100, measured 2026-11-21): a /healthz probe
+    # through the tunnel took longer than 30s often enough to fail once a minute, every
+    # minute, for the whole observation window — `?timeout=30s` was in the URL, so the
+    # 30s default was in force and still too short. The same probe with no deadline did
+    # not answer in 210s, so this is not a "slightly slow link" that a small bump fixes;
+    # the link stalls. A longer timeout does not make a stalled tunnel work, but it stops
+    # kubefed from adding its own timeout to a stall that the agent may still recover
+    # from, and it keeps a slow-but-alive member from being declared Offline.
+    #
+    # The real fix for a member that never answers is the link, not this knob: on that
+    # pair the agent's DNS lookup of the tower host intermittently failed with
+    # `bad address`, and while it did, nothing the timeout says matters.
+    #
     # Only set these if this installation's link is slower than that:
-    # clusterHealthCheckPeriod: 30s
-    # clusterHealthCheckTimeout: 30s
+    # clusterHealthCheckPeriod: 60s
+    # clusterHealthCheckTimeout: 60s
     # clusterHealthCheckFailureThreshold: 3
     # clusterHealthCheckSuccessThreshold: 1
   network:
