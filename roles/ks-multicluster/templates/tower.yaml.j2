@@ -48,9 +48,11 @@ spec:
               cpu: 100m
             limits:
               # tower holds one HTTP client per agent connection and buffers every
-              # proxied request; 256Mi was tight enough to be a risk once a lossy
-              # tunnel makes requests queue (mlu370 -> A100, 2026-11-18).
-              memory: 512Mi
+              # proxied request; on a lossy tunnel requests queue instead of draining,
+              # so the peak is set well above steady state. Same reasoning as the
+              # cluster-agent limit in kube-server (2Gi): losing tower makes every
+              # member cluster unreachable at once.
+              memory: 2Gi
               cpu: 500m
       serviceAccountName: kubesphere
 {% if multicluster.affinity is defined and multicluster.affinity is not none %}
