@@ -8,6 +8,10 @@ data:
       maximumClockSkew: {{ authentication.maximumClockSkew | default("10s") }}
       multipleLogin: {{ common.core.console.enableMultiLogin | default(true) }}
       kubectlImage: {{ ks_kubectl_repo }}:{{ ks_kubectl_tag }}
+      # The AI assistant runs inside each user's kubectl tool pod. Off by default:
+      # it changes the pod's command and gives the model a kubectl, which is a
+      # deployment decision rather than a silent upgrade.
+      kubectlHarness: {{ (authentication.kubectlHarness | default(false)) | lower }}
       jwtSecret: "{{ ks_secret_str.stdout }}"
       oauthOptions:
 {% if authentication.oauthOptions is defined %}
