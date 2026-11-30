@@ -14,7 +14,9 @@
 ARG ALPINE_IMAGE=public.ecr.aws/docker/library/alpine:3.22
 # DeepSeek Harness: the assistant UI served beside the shell. Node 24 is the
 # harness's own floor (`^24.22.3`), well above alpine 3.22's default, so it comes
-# from the official image rather than apk.
+# from the official image rather than apk. The `-alpine` variant is required:
+# the default node image is glibc, and its binary cannot run on this musl base
+# (`Error relocating /usr/local/bin/node: _ZSt4cout`).
 ARG NODE_IMAGE=public.ecr.aws/docker/library/node:24-alpine
 
 # `COPY --from` cannot expand a variable, so the node image is declared as a
@@ -40,6 +42,7 @@ RUN apk add --no-cache \
         ca-certificates \
         curl \
         jq \
+        libstdc++ \
         openssh-client \
     && update-ca-certificates
 
