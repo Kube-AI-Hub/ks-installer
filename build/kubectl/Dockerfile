@@ -12,6 +12,14 @@
 
 # Prefer a Hub-mirrorable alpine; docker.io/library/alpine often times out in CN.
 ARG ALPINE_IMAGE=public.ecr.aws/docker/library/alpine:3.22
+# DeepSeek Harness: the assistant UI served beside the shell. Node 24 is the
+# harness's own floor (`^24.22.3`), well above alpine 3.22's default, so it comes
+# from the official image rather than apk.
+ARG NODE_IMAGE=public.ecr.aws/docker/library/node:24-alpine
+
+# `COPY --from` cannot expand a variable, so the node image is declared as a
+# stage and referenced by name.
+FROM ${NODE_IMAGE} AS node-runtime
 FROM ${ALPINE_IMAGE}
 
 # buildx sets these; do not give defaults or TARGETARCH may stay empty.
@@ -20,15 +28,8 @@ ARG TARGETOS
 ARG TARGETARCH
 ARG KUBECTL_VERSION=v1.33.4
 ARG KUBECTL_BASE_URL=https://dl.k8s.io/release
-#
-# DeepSeek Harness: the assistant UI served beside the shell. Pinned, because the
-# console proxies its `/api` and `/plugins` routes and a new release can change
-# that contract. Node 24 is the harness's own floor (`^24.22.3`), well above the
-# alpine 3.22 default, so it comes from the official image rather than apk.
-ARG NODE_IMAGE=public.ecr.aws/docker/library/node:24-alpine
 ARG DSH_VERSION=0.2.2-rc.5
 ARG NPM_REGISTRY=https://registry.npmmirror.com
-
 RUN test -n "${TARGETOS}" && test -n "${TARGETARCH}"
 
 # 设置国内源
@@ -66,8 +67,8 @@ RUN set -eu; \
 
 # Node runtime for the harness, copied from the official image so the version
 # floor is the one upstream tests against rather than whatever apk ships.
-COPY --from=${NODE_IMAGE} /usr/local/bin/node /usr/local/bin/node
-COPY --from=${NODE_IMAGE} /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+COPY --from=node-runtime /usr/local/bin/node /usr/local/bin/node
+COPY --from=node-runtime /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
 RUN ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && ln -s /usr/local/lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
     && node --version
