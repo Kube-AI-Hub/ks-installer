@@ -241,3 +241,38 @@ subjects:
   - kind: ServiceAccount
     name: kubesphere-cluster-admin
     namespace: kubesphere-controls-system
+---
+# The assistant tool pod publishes its one-shot launch token on its own
+# annotation: the console cannot speak kube's exec handshake, and reading the
+# token file any other way would need far more access than this.
+#
+# Scoped to `default`, the service account the assistant pods run as, and to a
+# single verb on a single resource in this one namespace. The cluster-admin
+# account above stays untouched: an assistant pod never carries it.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: kubesphere-kubectl-assistant
+  namespace: kubesphere-controls-system
+  annotations:
+    kubernetes.io/created-by: kubesphere.io/kubectl
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: kubesphere-kubectl-assistant
+  namespace: kubesphere-controls-system
+  annotations:
+    kubernetes.io/created-by: kubesphere.io/kubectl
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: kubesphere-kubectl-assistant
+subjects:
+  - kind: ServiceAccount
+    name: default
+    namespace: kubesphere-controls-system

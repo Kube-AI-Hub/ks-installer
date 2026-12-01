@@ -90,8 +90,11 @@ start_harness() {
   local waited=0
   while [ "${waited}" -lt 60 ]; do
     if grep -qo 'token=[A-Za-z0-9_-]\+' "${HARNESS_LOG}" 2>/dev/null; then
-      grep -o 'token=[A-Za-z0-9_-]\+' "${HARNESS_LOG}" | head -1 | cut -d= -f2 > "${TOKEN_FILE}"
+      local token
+      token=$(grep -o 'token=[A-Za-z0-9_-]\+' "${HARNESS_LOG}" | head -1 | cut -d= -f2)
+      printf '%s' "$token" > "${TOKEN_FILE}"
       chmod 600 "${TOKEN_FILE}"
+      publish_token "$token"
       log "harness ready (pid ${pid})"
       return 0
     fi
@@ -105,6 +108,47 @@ start_harness() {
   done
   log "harness did not print a launch token within ${waited}s; continuing without it"
   return 0
+}
+
+# Publish the launch token on this pod's own annotation.
+#
+# The console runs as a webpack bundle with no `node_modules` and cannot speak
+# kube's SPDY exec handshake, so it cannot read the token file. It can read a Pod
+# object, and the pod can label itself: the operator grants `get`/`patch` on this
+# one pod through its service account.
+#
+# Failure is not fatal. Without the annotation the console reports "still
+# starting" and the kubectl terminal keeps working.
+publish_token() {
+  local token="$1"
+  local ns pod sa_dir api token_value
+  ns="${POD_NAMESPACE:-}"
+  pod="${POD_NAME:-}"
+  sa_dir=/var/run/secrets/kubernetes.io/serviceaccount
+
+  if [ -z "$ns" ] || [ -z "$pod" ]; then
+    log "POD_NAMESPACE/POD_NAME unset; the token stays in the file only"
+    return 0
+  fi
+  if [ ! -f "${sa_dir}/token" ]; then
+    log "no service-account token; the token stays in the file only"
+    return 0
+  fi
+
+  api="https://${KUBERNETES_SERVICE_HOST}:${KUBERNETES_SERVICE_PORT}"
+  local body
+  body=$(printf '{"metadata":{"annotations":{"kubesphere.io/assistant-token":"%s"}}}' "$token")
+
+  if curl -fsS --max-time 10 \
+      --cacert "${sa_dir}/ca.crt" \
+      -H "Authorization: Bearer $(cat "${sa_dir}/token")" \
+      -H 'Content-Type: application/merge-patch+json' \
+      -X PATCH --data "$body" \
+      "${api}/api/v1/namespaces/${ns}/pods/${pod}" >/dev/null 2>&1; then
+    log "launch token published on the pod annotation"
+  else
+    log "could not publish the launch token; the console will report the assistant as starting"
+  fi
 }
 
 if [ "${1:-}" = "assistant" ]; then
