@@ -1,0 +1,33 @@
+# Copyright 2026 Kube AI Hub.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Route the DeepSeek Harness at the platform's own model gateway.
+#
+# The harness's built-in DeepSeek route speaks the Anthropic `/messages`
+# protocol, which the platform gateway does not serve: its AI gateway exposes the
+# OpenAI-compatible `/v1/chat/completions` instead. `llm-pi-ai` handles that —
+# it takes an explicit `api` and `baseURL` for routes the built-in catalog does
+# not describe.
+#
+# Installed as `$DSH_HOME/cordis.patch.yml`, which is the machine-level layer:
+# it applies to every profile and outranks the per-profile patch, so the Models
+# page cannot silently replace the deployment's endpoint.
+#
+# The credential is a reference, not a value: `apiKeyEnv` names an environment
+# variable that the operator injects from the `assistant-model` Secret. No key
+# enters this file.
+- insert:
+    - id: llm-pi-ai-platform
+      name: '@deepseek-ai/dsh-llm-pi-ai/provider'
+      config:
+        provider: platform
+        displayName: 算力管理平台
+        api: openai-completions
+        baseURL: http://csghub-gateway.csghub.svc:8094/v1
+        apiKeyEnv: PLATFORM_MODEL_API_KEY
+        # The catalog is declared rather than discovered: the gateway's model list
+        # is per-tenant and the harness needs a context window to plan against.
+        models:
+          - id: admin/Qwen3.5-0.8B
+            name: Qwen3.5-0.8B
+            contextWindow: 32768
