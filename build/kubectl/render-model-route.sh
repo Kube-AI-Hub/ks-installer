@@ -66,6 +66,13 @@ case "$provider" in
           - id: ${model}
             name: ${model}
             contextWindow: ${ASSISTANT_MODEL_CONTEXT_WINDOW:-32768}
+# Select the route for new sessions. The base composition defaults to the
+# built-in deepseek-official route, which has no key here, so without this the
+# reader would face an unroutable default and pick a model by hand every time.
+- id: agent-default-model
+  config:
+    provider: platform
+    model: ${model}
 YAML
     ;;
   deepseek)
@@ -82,6 +89,10 @@ YAML
     baseURL: ${base_url}
     models:
       - id: ${model}
+- id: agent-default-model
+  config:
+    provider: deepseek-official
+    model: ${model}
 YAML
     ;;
   *)
