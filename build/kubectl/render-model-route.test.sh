@@ -19,7 +19,7 @@ DSH_HOME="$TMP/p" ASSISTANT_MODEL_PROVIDER=platform \
   ASSISTANT_MODEL_ID=admin/Qwen3.5-0.8B \
   ASSISTANT_MODEL_BASE_URL=http://gw.example/v1 \
   "$SCRIPT" >/dev/null
-grep -q "dsh-llm-pi-ai/provider" "$TMP/p/cordis.patch.yml" || fail "platform route is not a pi-ai provider row"
+grep -q "id: llm-pi-ai" "$TMP/p/cordis.patch.yml" || fail "platform route does not target the pi-ai adapter"
 grep -q "api: openai-completions" "$TMP/p/cordis.patch.yml" || fail "platform route does not declare the protocol"
 grep -q "baseURL: http://gw.example/v1" "$TMP/p/cordis.patch.yml" || fail "platform route lost the endpoint"
 grep -q "apiKeyEnv: PLATFORM_MODEL_API_KEY" "$TMP/p/cordis.patch.yml" || fail "platform route does not reference the key"
@@ -29,7 +29,7 @@ grep -q "apiKeyEnv: PLATFORM_MODEL_API_KEY" "$TMP/p/cordis.patch.yml" || fail "p
 DSH_HOME="$TMP/d" ASSISTANT_MODEL_PROVIDER=deepseek ASSISTANT_MODEL_ID=deepseek-chat \
   "$SCRIPT" >/dev/null
 grep -q "id: llm-deepseek" "$TMP/d/cordis.patch.yml" || fail "deepseek route does not target the built-in adapter"
-grep -q "dsh-llm-pi-ai/provider" "$TMP/d/cordis.patch.yml" && fail "deepseek route added a pi-ai row it does not need"
+grep -q "id: llm-pi-ai" "$TMP/d/cordis.patch.yml" && fail "deepseek route touched the pi-ai adapter it does not need"
 grep -q "apiKeyEnv: DEEPSEEK_API_KEY" "$TMP/d/cordis.patch.yml" || fail "deepseek route does not reference its key"
 
 # An unknown provider must leave the harness without a route and say why, rather

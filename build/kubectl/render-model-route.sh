@@ -45,14 +45,19 @@ patch="$home/cordis.patch.yml"
 case "$provider" in
   platform)
     base_url="${base_url:-http://csghub-gateway.csghub.svc:8094/v1}"
+    # The route goes into the adapter's own `providers` dictionary rather than a
+    # separate provider row: the published package exports only `.`, so
+    # `@deepseek-ai/dsh-llm-pi-ai/provider` resolves to nothing at runtime
+    # (measured on 0.2.2-rc.5). A dictionary entry replaces the whole dictionary
+    # of the layers before it, which is exactly the intent here — this deployment
+    # offers one route.
     cat > "$patch" <<YAML
 # Rendered by the kubectl tool image. Do not edit in place: it is rewritten on
 # every start from the assistant-model Secret.
-- insert:
-    - id: llm-pi-ai-platform
-      name: '@deepseek-ai/dsh-llm-pi-ai/provider'
-      config:
-        provider: platform
+- id: llm-pi-ai
+  config:
+    providers:
+      platform:
         displayName: 算力管理平台
         api: openai-completions
         baseURL: ${base_url}
