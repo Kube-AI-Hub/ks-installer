@@ -137,13 +137,23 @@ esac
 
 # The home layer must not shadow the same rows, or the Models page will refuse to
 # save them (see the header). Clear only the rows this script used to own there.
+#
+# Unconditional, not marker-gated: an image built before this fix wrote the home
+# patch without any marker, and a marker check would leave exactly the rows that
+# block the page — the state a reader upgrading from that image is in.
 home_patch="$home/cordis.patch.yml"
 if [ -f "$home_patch" ] && grep -qE '^- id: (llm-pi-ai|llm-deepseek|agent-default-model)$' "$home_patch"; then
   awk '
     /^- id: / { drop = ($0 ~ /^- id: (llm-pi-ai|llm-deepseek|agent-default-model)$/) }
     !drop { print }
   ' "$home_patch" > "$home_patch.tmp"
-  mv "$home_patch.tmp" "$home_patch"
+  # A file left with only blank lines and comments carries no rows; removing it
+  # keeps `composeEntries` from seeing an empty layer at all.
+  if grep -qE '^- id:' "$home_patch.tmp"; then
+    mv "$home_patch.tmp" "$home_patch"
+  else
+    rm -f "$home_patch.tmp" "$home_patch"
+  fi
   echo "assistant-model: removed stale rows from the home patch so the Models page can edit them"
 fi
 
