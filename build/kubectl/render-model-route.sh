@@ -14,9 +14,22 @@
 #             built-in route serves it and no provider row is needed — only the
 #             key and the base URL.
 #
-# Written to `$DSH_HOME/cordis.patch.yml`, the machine-level patch layer, which
-# outranks the per-profile patch: the Models page must not be able to replace the
-# endpoint the operator configured.
+# **Written to the profile layer, not the home layer.**
+#
+# The first version wrote `$DSH_HOME/cordis.patch.yml` (machine level), which
+# outranks the profile patch. That made the Models page refuse to save anything
+# touching the same row — it validates its write against the composed result and
+# finds the home layer still winning:
+#
+#   Configuration for "llm-pi-ai" is overridden by a home patch or command-line overlay
+#
+# The intent was to keep a reader from replacing the deployment's endpoint, but
+# the cost was that the product's own model configuration page did not work.
+# A deployment that cannot be configured through its UI is the worse bug.
+#
+# So the deployment now writes the profile patch the page also writes, and sets
+# only what it must: the default model and — for the platform gateway — the one
+# provider route, keyed by a name of its own so a reader's own routes coexist.
 #
 # Called by the entrypoint before the harness starts. Prints the route it
 # installed so a misconfiguration is visible in the pod log rather than as an
@@ -24,8 +37,9 @@
 set -euo pipefail
 
 home="${DSH_HOME:-/var/lib/dsh}"
+profile="${ASSISTANT_PROFILE:-web}"
 provider="${ASSISTANT_MODEL_PROVIDER:-platform}"
-model="${ASSISTANT_MODEL_ID:-admin/Qwen3.5-0.8B}"
+model="${ASSISTANT_MODEL_ID:-deepseek-v4.1-flash}"
 base_url="${ASSISTANT_MODEL_BASE_URL:-}"
 key_env="${ASSISTANT_MODEL_KEY_ENV:-}"
 
@@ -39,21 +53,40 @@ if [ -z "$key_env" ]; then
   esac
 fi
 
-mkdir -p "$home"
-patch="$home/cordis.patch.yml"
+dir="$home/profiles/$profile"
+mkdir -p "$dir"
+patch="$dir/cordis.patch.yml"
 
-case "$provider" in
-  platform)
-    base_url="${base_url:-http://csghub-gateway.csghub.svc:8094/v1}"
-    # The route goes into the adapter's own `providers` dictionary rather than a
-    # separate provider row: the published package exports only `.`, so
-    # `@deepseek-ai/dsh-llm-pi-ai/provider` resolves to nothing at runtime
-    # (measured on 0.2.2-rc.5). A dictionary entry replaces the whole dictionary
-    # of the layers before it, which is exactly the intent here — this deployment
-    # offers one route.
-    cat > "$patch" <<YAML
-# Rendered by the kubectl tool image. Do not edit in place: it is rewritten on
-# every start from the assistant-model Secret.
+# The profile patch also holds rows the Models page wrote (theme, welcome
+# notice). Overwriting the file would discard them, so the deployment's rows are
+# marked and replaced in place while everything else is preserved.
+marker="# assistant-model: rendered from the assistant-model Secret"
+
+if [ -f "$patch" ] && grep -qF "$marker" "$patch"; then
+  # Drop the previous deployment block, keep the reader's rows.
+  #
+  # The block starts at the marker line and ends at the last of the ids this
+  # script owns — not at the next `- id:` — because the block contains two rows
+  # and a naive "stop at the next id" leaves the second one behind, so a restart
+  # appended a duplicate. Measured: two renders produced two `llm-pi-ai` rows.
+  awk -v m="$marker" '
+    $0 == m { skip = 1; next }
+    skip {
+      if ($0 ~ /^- id: (llm-pi-ai|llm-deepseek|agent-default-model)$/) next
+      if ($0 ~ /^- id: /) skip = 0
+      else next
+    }
+    { print }
+  ' "$patch" > "$patch.tmp"
+  mv "$patch.tmp" "$patch"
+fi
+
+render_platform() {
+  base_url="${base_url:-http://csghub-aigateway.csghub.svc:8094/v1}"
+  cat >> "$patch" <<YAML
+
+${marker}
+# Rewritten on every start; edit the assistant-model Secret instead.
 - id: llm-pi-ai
   config:
     providers:
@@ -66,23 +99,19 @@ case "$provider" in
           - id: ${model}
             name: ${model}
             contextWindow: ${ASSISTANT_MODEL_CONTEXT_WINDOW:-32768}
-# Select the route for new sessions. The base composition defaults to the
-# built-in deepseek-official route, which has no key here, so without this the
-# reader would face an unroutable default and pick a model by hand every time.
 - id: agent-default-model
   config:
     provider: platform
     model: ${model}
 YAML
-    ;;
-  deepseek)
-    # The built-in route reads these two names; setting them is the whole
-    # configuration, and a provider row would only shadow it.
-    base_url="${base_url:-https://api.deepseek.com/anthropic}"
-    cat > "$patch" <<YAML
-# Rendered by the kubectl tool image. The harness's built-in DeepSeek route
-# serves an Anthropic-compatible endpoint, so only the credential reference and
-# the endpoint are set here.
+}
+
+render_deepseek() {
+  base_url="${base_url:-https://api.deepseek.com/anthropic}"
+  cat >> "$patch" <<YAML
+
+${marker}
+# Rewritten on every start; edit the assistant-model Secret instead.
 - id: llm-deepseek
   config:
     apiKeyEnv: ${key_env}
@@ -94,13 +123,28 @@ YAML
     provider: deepseek-official
     model: ${model}
 YAML
-    ;;
+}
+
+case "$provider" in
+  platform) render_platform ;;
+  deepseek) render_deepseek ;;
   *)
     echo "assistant-model: unknown ASSISTANT_MODEL_PROVIDER=${provider}" >&2
     echo "assistant-model: expected 'platform' or 'deepseek'; the harness starts with no route" >&2
-    rm -f "$patch"
     exit 0
     ;;
 esac
 
-echo "assistant-model: provider=${provider} model=${model} base=${base_url} key=\$${key_env}"
+# The home layer must not shadow the same rows, or the Models page will refuse to
+# save them (see the header). Clear only the rows this script used to own there.
+home_patch="$home/cordis.patch.yml"
+if [ -f "$home_patch" ] && grep -qE '^- id: (llm-pi-ai|llm-deepseek|agent-default-model)$' "$home_patch"; then
+  awk '
+    /^- id: / { drop = ($0 ~ /^- id: (llm-pi-ai|llm-deepseek|agent-default-model)$/) }
+    !drop { print }
+  ' "$home_patch" > "$home_patch.tmp"
+  mv "$home_patch.tmp" "$home_patch"
+  echo "assistant-model: removed stale rows from the home patch so the Models page can edit them"
+fi
+
+echo "assistant-model: provider=${provider} model=${model} base=${base_url} key=\$${key_env} -> profiles/${profile}/cordis.patch.yml"
