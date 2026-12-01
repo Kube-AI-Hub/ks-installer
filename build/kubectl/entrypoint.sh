@@ -121,17 +121,19 @@ start_harness() {
 # starting" and the kubectl terminal keeps working.
 publish_token() {
   local token="$1"
-  local ns pod sa_dir api token_value
+  local ns pod token_path api token_value
   ns="${POD_NAMESPACE:-}"
   pod="${POD_NAME:-}"
-  sa_dir=/var/run/secrets/kubernetes.io/serviceaccount
+  # The projected token the operator mounts for exactly this purpose; the
+  # default automount is off, so this is the pod's only API credential.
+  token_path="${ASSISTANT_API_TOKEN_PATH:-/var/run/secrets/assistant/token}"
 
   if [ -z "$ns" ] || [ -z "$pod" ]; then
     log "POD_NAMESPACE/POD_NAME unset; the token stays in the file only"
     return 0
   fi
-  if [ ! -f "${sa_dir}/token" ]; then
-    log "no service-account token; the token stays in the file only"
+  if [ ! -f "$token_path" ]; then
+    log "no projected API token at ${token_path}; the token stays in the file only"
     return 0
   fi
 
@@ -140,8 +142,8 @@ publish_token() {
   body=$(printf '{"metadata":{"annotations":{"kubesphere.io/assistant-token":"%s"}}}' "$token")
 
   if curl -fsS --max-time 10 \
-      --cacert "${sa_dir}/ca.crt" \
-      -H "Authorization: Bearer $(cat "${sa_dir}/token")" \
+      --cacert "${ASSISTANT_API_CA_PATH:-/var/run/secrets/assistant/ca.crt}" \
+      -H "Authorization: Bearer $(cat "$token_path")" \
       -H 'Content-Type: application/merge-patch+json' \
       -X PATCH --data "$body" \
       "${api}/api/v1/namespaces/${ns}/pods/${pod}" >/dev/null 2>&1; then
