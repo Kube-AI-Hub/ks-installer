@@ -69,6 +69,7 @@ docker buildx build \
     --build-arg "NPM_REGISTRY=${NPM_REGISTRY}" \
     --provenance=false \
     --sbom=false \
+    ${BUILD_ARGS:-} \
     --tag "${IMG_TAG}" \
     ${DOCKER_BUILDX_OUTPUT} \
     .
