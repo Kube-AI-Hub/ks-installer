@@ -92,10 +92,11 @@ RUN set -eu; \
 # the directory only has to exist with the right owner for the image default.
 RUN mkdir -p /var/lib/dsh && chmod 700 /var/lib/dsh
 
-# The deployment's model route. Installed as the machine-level patch
-# (`$DSH_HOME/cordis.patch.yml`) at startup, not here: the entrypoint copies it
-# so a mounted state volume does not hide it.
-COPY assistant-model.patch.yml /usr/local/share/assistant-model.patch.yml
+# The deployment's model route. Rendered at startup from the environment rather
+# than baked in: switching between the platform gateway and DeepSeek's own API is
+# a Secret change, not a rebuild.
+COPY render-model-route.sh /usr/local/bin/render-model-route.sh
+RUN chmod +x /usr/local/bin/render-model-route.sh
 
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh

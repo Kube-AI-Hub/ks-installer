@@ -67,16 +67,16 @@ start_harness() {
 
   # A missing credential is a configuration gap, not a crash: the UI still
   # loads and says so, which is more useful than an absent tab.
-  if [ -z "${PLATFORM_MODEL_API_KEY:-}" ]; then
-    log "PLATFORM_MODEL_API_KEY is unset; the harness starts without a model"
+  local key_env="${ASSISTANT_MODEL_KEY_ENV:-PLATFORM_MODEL_API_KEY}"
+  if [ -z "${!key_env:-}" ]; then
+    log "${key_env} is unset; the harness starts without a model"
   fi
 
-  # Install the deployment's model route into the machine-level patch layer.
-  # `$DSH_HOME` is a volume, so the image copy has to be placed at startup or the
-  # mount would hide it.
-  if [ -f /usr/local/share/assistant-model.patch.yml ]; then
-    cp /usr/local/share/assistant-model.patch.yml "${HARNESS_HOME}/cordis.patch.yml"
-    log "model route installed from the image"
+  # The model route is rendered from the environment, not baked into the image:
+  # switching between the platform gateway and DeepSeek's own API is a Secret
+  # change, not a rebuild. `$DSH_HOME` is a volume, so it has to happen here.
+  if [ -x /usr/local/bin/render-model-route.sh ]; then
+    /usr/local/bin/render-model-route.sh 2>&1 | while IFS= read -r line; do log "$line"; done
   fi
 
   log "starting harness on ${ip}:${HARNESS_PORT} behind ${ASSISTANT_PUBLIC_URL}"
