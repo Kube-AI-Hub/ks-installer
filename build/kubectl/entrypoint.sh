@@ -73,11 +73,19 @@ start_harness() {
 
   log "starting harness on ${ip}:${HARNESS_PORT} behind ${ASSISTANT_PUBLIC_URL}"
 
+  # The harness takes its workspace from the launch cwd, and that directory is
+  # what the model's file tools are rooted at. It is not `$DSH_HOME`: sessions,
+  # profiles and the launch token live there, and pointing the model's cwd at
+  # its own credential store would put `.credentials.yaml` inside the sandbox.
+  local workspace="${ASSISTANT_WORKSPACE:-/root/workspace}"
+  mkdir -p "${workspace}"
+  log "workspace ${workspace}"
+
   # The launch token is printed once to stdout and is the only way a browser
   # gets a session cookie. Keep stdout in a log we own, and lift the token into
   # a file the console reads over exec.
   (
-    cd "${HARNESS_HOME}"
+    cd "${workspace}"
     exec dsh web \
       --no-open \
       --host "${ip}" \
