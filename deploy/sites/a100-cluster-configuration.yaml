@@ -1,0 +1,75 @@
+---
+# A100 site ClusterConfiguration.
+#
+#   kubectl apply -f deploy/sites/a100-cluster-configuration.yaml
+#
+# Why this file exists: A100 has a ClusterConfiguration, but its
+# `spec.authentication` never learned about the AI assistant — `kubectlHarness`,
+# `kubectlAssistantURL` and the image tag were patched straight into the
+# `kubesphere-config` ConfigMap on 2026-12-02. That ConfigMap is rendered from
+# this object (`roles/ks-core/config/templates/kubesphere-config.yaml.j2`), so
+# the next installer run would have dropped all three and left every tool pod
+# without a harness.
+#
+# Keep this file small: only what this site changed. Repeating the 646-line
+# upstream template would turn one drift into twenty.
+apiVersion: installer.kubesphere.io/v1alpha1
+kind: ClusterConfiguration
+metadata:
+  name: ks-installer
+  namespace: kubesphere-system
+  labels:
+    version: v3.4.1
+spec:
+  persistence:
+    storageClass: juicefs-shared
+
+  authentication:
+    # Carried over from the running `kubesphere-config` so a reinstall keeps
+    # existing sessions valid. A fresh value here would sign every reader out
+    # and invalidate the token the assistant verifies against.
+    jwtSecret: "rSVLbzrDiZFPhHg7Tzt4G312qAg1sP2C"
+    adminPassword: "P@88w0rd"
+    authenticateRateLimiterDuration: 10m0s
+    authenticateRateLimiterMaxTries: 10
+    oauthOptions:
+      accessTokenInactivityTimeout: 60m
+      accessTokenMaxAge: 72h
+
+    # --- the AI assistant ---------------------------------------------------
+    # On: every user's kubectl tool pod also serves the assistant UI, reached
+    # through the console's `/kube-frontend/assistant/<user>/` proxy.
+    kubectlHarness: true
+    # The address a reader's browser uses. The harness compares it with the
+    # request's Host header and refuses anything else, so it must be the public
+    # origin — not the pod or service address.
+    kubectlAssistantURL: "https://agentplatform.phanthy.com"
+    # The assistant ships inside the kubectl image, so this tag has to be a build
+    # that carries it. `v1.33.4-kah` predates the assistant.
+    kubectlTag: develop
+
+  # A100 pulls through its own Harbor mirror, not straight from ACR: the nodes
+  # cannot always reach ACR, and `dockerhub.kubekey.local` is what every other
+  # image on this cluster already points at.
+  local_registry: dockerhub.kubekey.local
+  dev_tag: develop
+
+  common:
+    core:
+      console:
+        enableMultiLogin: true
+        port: 30880
+        type: NodePort
+    redis:
+      enabled: false
+      enableHA: false
+
+  etcd:
+    monitoring: false
+    endpointIps: localhost
+    port: 2379
+    tlsEnable: true
+
+  terminal:
+    image: 'alpine:3.23'
+    timeout: 600

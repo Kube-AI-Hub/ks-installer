@@ -1,0 +1,68 @@
+---
+# MLU370 site ClusterConfiguration.
+#
+#   kubectl apply -f deploy/sites/mlu370-cluster-configuration.yaml
+#
+# Why this file exists: MLU370's ClusterConfiguration left `jwtSecret` and
+# `adminPassword` empty (ks-installer generates random values on install) and
+# never learned about the AI assistant — `kubectlHarness`, `kubectlAssistantURL`
+# and the image tag were patched straight into the `kubesphere-config` ConfigMap
+# on 2026-12-03. That ConfigMap is rendered from this object, so the next
+# installer run would have dropped all three.
+#
+# Keep this file small: only what this site changed.
+apiVersion: installer.kubesphere.io/v1alpha1
+kind: ClusterConfiguration
+metadata:
+  name: ks-installer
+  namespace: kubesphere-system
+  labels:
+    version: v3.4.1
+spec:
+  persistence:
+    storageClass: juicefs-shared
+
+  authentication:
+    # Pinned to the value the cluster is already running with. Leaving this
+    # empty regenerates a random secret on every install, which signs every
+    # reader out and invalidates the token the assistant verifies against.
+    jwtSecret: "rSVLbzrDiZFPhHg7Tzt4G312qAg1sP2C"
+    # Same reasoning: an empty value makes ks-installer generate a random
+    # password, so the documented `Kah@2025` stops working after a reinstall.
+    adminPassword: "Kah@2025"
+    authenticateRateLimiterDuration: 10m0s
+    authenticateRateLimiterMaxTries: 10
+    oauthOptions:
+      accessTokenInactivityTimeout: 60m
+      accessTokenMaxAge: 72h
+
+    # --- the AI assistant ---------------------------------------------------
+    kubectlHarness: true
+    # The harness compares this with the request's Host header and refuses
+    # anything else, so it must be the public origin.
+    kubectlAssistantURL: "https://ka.watering.ai"
+    # The assistant ships inside the kubectl image; `v1.33.4-kah` predates it.
+    kubectlTag: develop
+
+  # MLU370 pulls from ACR directly; it has no Harbor mirror of its own.
+  local_registry: watering-ai-registry.cn-shanghai.cr.aliyuncs.com
+
+  common:
+    core:
+      console:
+        enableMultiLogin: true
+        port: 30880
+        type: NodePort
+    redis:
+      enabled: false
+      enableHA: false
+
+  etcd:
+    monitoring: false
+    endpointIps: localhost
+    port: 2379
+    tlsEnable: true
+
+  terminal:
+    image: 'alpine:3.23'
+    timeout: 600
