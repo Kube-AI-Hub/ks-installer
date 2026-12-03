@@ -12,6 +12,11 @@ data:
       # it changes the pod's command and gives the model a kubectl, which is a
       # deployment decision rather than a silent upgrade.
       kubectlHarness: {{ (authentication.kubectlHarness | default(false)) | lower }}
+      # The browser-facing origin the assistant is served under. The harness
+      # fences every request on it (`--trusted-host`) and uses it to build the
+      # iframe's base URL, so it has to be the address the reader actually
+      # typed — not the pod's address, which the browser cannot reach.
+      kubectlAssistantURL: "{{ authentication.kubectlAssistantURL | default('') }}"
       jwtSecret: "{{ ks_secret_str.stdout }}"
       oauthOptions:
 {% if authentication.oauthOptions is defined %}

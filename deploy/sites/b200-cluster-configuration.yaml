@@ -1,0 +1,85 @@
+---
+# B200 site ClusterConfiguration.
+#
+#   kubectl apply -f deploy/sites/b200-cluster-configuration.yaml
+#
+# Why this file exists: B200 was installed without a ClusterConfiguration
+# object at all (`kubectl get clusterconfiguration` answered "No resources
+# found"), so every setting lived only in the `kubesphere-config` ConfigMap.
+# That is fine until an upgrade or a reinstall runs: ks-installer renders the
+# ConfigMap from this object, and a missing object means the rendered ConfigMap
+# carries none of the site's choices.
+#
+# It also pins the two keys the AI assistant needs. `kubectlHarness` changes the
+# tool pod's command and gives the model a kubectl; `kubectlAssistantURL` is the
+# browser-facing origin the harness fences its requests on. Both were set by
+# hand on 2026-12-03 and would be lost on the next reinstall without this file.
+#
+# Keep this file small. The reference `deploy/cluster-configuration.yaml` is the
+# full upstream template with every optional module; repeating it here would
+# turn one drift into twenty. Only what this site actually changed belongs.
+apiVersion: installer.kubesphere.io/v1alpha1
+kind: ClusterConfiguration
+metadata:
+  name: ks-installer
+  namespace: kubesphere-system
+  labels:
+    version: v3.4.1
+spec:
+  # The cluster has no cluster-wide default that suits everything: JuiceFS holds
+  # models and repositories, hostpath holds the rest. State the one ks-installer
+  # should use for its own volumes.
+  persistence:
+    storageClass: juicefs-shared
+
+  authentication:
+    # Copied from the running `kubesphere-config` so a reinstall keeps existing
+    # sessions valid. A fresh value here would sign every reader out and, worse,
+    # invalidate the token the assistant verifies against.
+    jwtSecret: "EmpezglqlqOnlgRtptkcujcfWYOJAWQH"
+    adminPassword: "Bat@2026"
+    authenticateRateLimiterDuration: 10m0s
+    authenticateRateLimiterMaxTries: 10
+    oauthOptions:
+      accessTokenInactivityTimeout: 60m
+      accessTokenMaxAge: 72h
+
+    # --- the AI assistant ---------------------------------------------------
+    # On: every user's kubectl tool pod also serves the assistant UI, reached
+    # through the console's `/kube-frontend/assistant/<user>/` proxy.
+    kubectlHarness: true
+    # The address a reader's browser uses. It must be the public origin, not the
+    # pod or service address: the harness compares it with the request's Host
+    # header and refuses anything else.
+    kubectlAssistantURL: "http://sgb000.tail94228b.ts.net"
+    # The assistant ships inside the kubectl image, so this tag has to be a build
+    # that carries it. `v1.33.4-kah` predates the assistant and would leave the
+    # chat tab reporting that no harness is installed.
+    kubectlTag: develop
+
+  # The image registry the cluster pulls from. B200 mirrors everything into its
+  # own Harbor, so this is the Harbor address rather than ACR.
+  local_registry: dockerhub.kubekey.local
+
+  common:
+    core:
+      console:
+        enableMultiLogin: true
+        port: 30880
+        type: NodePort
+    redis:
+      enabled: false
+      enableHA: false
+
+  etcd:
+    monitoring: false
+    endpointIps: localhost
+    port: 2379
+    tlsEnable: true
+
+  # The console's own web terminal (the "kubectl 终端" tab). It is a different
+  # feature from the assistant: the terminal runs in the pod, the assistant talks
+  # to a model.
+  terminal:
+    image: 'alpine:3.23'
+    timeout: 600

@@ -59,10 +59,14 @@ ks_alerting_migration_tag: "v3.1.0"
 ks_console_repo: "{{ base_repo }}{{ namespace_override | default('kube-ai-hub') }}/ks-console"
 ks_console_tag: "{{ ks_version }}"
 ks_kubectl_repo: "{{ base_repo }}{{ namespace_override | default('kube-ai-hub') }}/kubectl"
-ks_kubectl_tag: v1.33.4-kah
+# A site may pin its own kubectl tag through the ClusterConfiguration
+# (`authentication.kubectlTag`), because the assistant ships in that image and a
+# site that has enabled `kubectlHarness` needs the build that serves it — the
+# version-derived default below predates the assistant and does not.
+ks_kubectl_tag: "{{ authentication.kubectlTag | default('v1.33.4-kah') }}"
 # kubectl versions
 ks_kubectl_versions:
-  v1.33.0: v1.33.4-kah
+  v1.33.0: "{{ authentication.kubectlTag | default('v1.33.4-kah') }}"
 
 ks_installer_repo: "{{ base_repo }}{{ namespace_override | default('kube-ai-hub') }}/ks-installer"
 ks_installer_tag: "{{ ks_version }}"
