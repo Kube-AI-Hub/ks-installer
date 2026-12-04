@@ -79,3 +79,27 @@
     /bin/bash {{ kubesphere_dir }}/ks-init/generate-kubeconfig.sh
   when:
     - openpitrix.enabled is defined and openpitrix.enabled
+
+# The assistant pod verifies the console's session token with the console's own
+# signing secret, so a pod restart cannot sign a reader out. Reading it from the
+# live ConfigMap on every run keeps one source of truth: rotating `jwtSecret`
+# updates this Secret on the next install instead of leaving a stale copy.
+- name: KubeAIHub | Reading the console JWT secret
+  shell: >
+    {{ bin_dir }}/kubectl -n kubesphere-system get configmap kubesphere-config
+    -o jsonpath='{.data.kubesphere\.yaml}'
+    | grep -E '^\s+jwtSecret:' | head -1 | sed 's/.*jwtSecret: *//'
+  register: console_jwt_secret
+  changed_when: false
+  failed_when: false
+
+- name: KubeAIHub | Publishing the console JWT secret to the assistant namespace
+  shell: >
+    {{ bin_dir }}/kubectl -n kubesphere-controls-system create secret generic assistant-auth
+    --from-literal=jwt-secret='{{ console_jwt_secret.stdout }}'
+    --dry-run=client -o yaml
+    | {{ bin_dir }}/kubectl apply -f -
+  when:
+    - console_jwt_secret.stdout | default('') | length > 0
+  register: assistant_auth_secret
+  failed_when: "assistant_auth_secret.stderr and 'already exists' not in assistant_auth_secret.stderr"
