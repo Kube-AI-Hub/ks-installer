@@ -1,0 +1,217 @@
+# prometheus-adapter: the bridge HPA needs to read metrics that live only in Prometheus.
+#
+# `metrics-server` (already installed) answers `v1beta1.metrics.k8s.io` with CPU and memory
+# for the resource metrics pipeline. It knows nothing about GPU, and HPA's `type: Pods`
+# metrics are served by a different API group — `v1beta1.custom.metrics.k8s.io` — which no
+# component on this cluster provides. Without this adapter an HPA that names `gpu_usage` is
+# accepted by the apiserver and then reports `ScalingActive=False` forever, with the reason
+# buried in its conditions.
+#
+# The two rules below expose the recording rules ks-installer already maintains
+# (`roles/ks-monitor/files/prometheus/gpu/cluster-gpu-rules.yaml`):
+#
+#   pod:gpu_usage:count         = sum(gpu_agent_pod_utilisation / 100) by namespace, pod
+#   pod:gpu_memory_usage:bytes  = sum(gpu_agent_pod_memory_used_bytes) by namespace, pod
+#
+# Both are **per-pod actual usage**, not allocation. That distinction is the whole reason
+# these two and not `gpu_agent_pod_gpu_allocation`: the allocation equals the container's
+# GPU request and therefore never moves, so an HPA driven by it would never scale.
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: prometheus-adapter
+  namespace: kubesphere-monitoring-system
+  labels:
+    app.kubernetes.io/name: prometheus-adapter
+    app.kubernetes.io/component: gpu-monitoring
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: prometheus-adapter
+  labels:
+    app.kubernetes.io/name: prometheus-adapter
+    app.kubernetes.io/component: gpu-monitoring
+rules:
+  # The adapter resolves a series' namespace/pod labels into real objects, so it lists
+  # both. `nodes` is here because the default rules expose node-level series too.
+  - apiGroups: [""]
+    resources: ["nodes", "pods", "namespaces", "configmaps", "services"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: prometheus-adapter
+  labels:
+    app.kubernetes.io/name: prometheus-adapter
+    app.kubernetes.io/component: gpu-monitoring
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: prometheus-adapter
+subjects:
+  - kind: ServiceAccount
+    name: prometheus-adapter
+    namespace: kubesphere-monitoring-system
+---
+# Delegated authorization. An aggregated apiserver answers requests on behalf of the
+# caller, so it has to be able to ask the apiserver whether that caller may read the
+# objects it is naming. Without this the whole group 500s with
+# "cannot create resource subjectaccessreviews" — the APIService still reports Available,
+# which makes it look like the install worked.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: prometheus-adapter:system:auth-delegator
+  labels:
+    app.kubernetes.io/name: prometheus-adapter
+    app.kubernetes.io/component: gpu-monitoring
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:auth-delegator
+subjects:
+  - kind: ServiceAccount
+    name: prometheus-adapter
+    namespace: kubesphere-monitoring-system
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus-adapter
+  namespace: kubesphere-monitoring-system
+  labels:
+    app.kubernetes.io/name: prometheus-adapter
+    app.kubernetes.io/component: gpu-monitoring
+data:
+  config.yaml: |
+    # `rules` is a list of discovery rules. There is deliberately no `default: true`
+    # entry: v0.11 rejects it ("field default not found in type config.DiscoveryRule"),
+    # and it is not needed either. An HPA's `type: Resource` CPU/memory metrics are
+    # served by metrics-server over `metrics.k8s.io`; the adapter only answers custom
+    # (`custom.metrics.k8s.io`) queries, which is exactly these two GPU rules.
+    rules:
+      - seriesQuery: 'pod:gpu_usage:count{namespace!="",pod!=""}'
+        resources:
+          overrides:
+            namespace: {resource: "namespace"}
+            pod: {resource: "pod"}
+        name:
+          matches: "^pod:gpu_usage:count$"
+          as: "gpu_usage"
+        # `sum by` collapses the `vendor` label: an HPA asks for one number per pod, and
+        # a pod can hold cards from more than one vendor in a mixed cluster.
+        metricsQuery: 'sum by (namespace, pod) (<<.Series>>{<<.LabelMatchers>>})'
+      - seriesQuery: 'pod:gpu_memory_usage:bytes{namespace!="",pod!=""}'
+        resources:
+          overrides:
+            namespace: {resource: "namespace"}
+            pod: {resource: "pod"}
+        name:
+          matches: "^pod:gpu_memory_usage:bytes$"
+          as: "gpu_memory_bytes"
+        metricsQuery: 'sum by (namespace, pod) (<<.Series>>{<<.LabelMatchers>>})'
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prometheus-adapter
+  namespace: kubesphere-monitoring-system
+  labels:
+    app.kubernetes.io/name: prometheus-adapter
+    app.kubernetes.io/component: gpu-monitoring
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: prometheus-adapter
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: prometheus-adapter
+        app.kubernetes.io/component: gpu-monitoring
+    spec:
+      serviceAccountName: prometheus-adapter
+      containers:
+        - name: prometheus-adapter
+          # v0.11.x is the line that supports Kubernetes 1.30 and later; this cluster runs
+          # v1.34.4. Pinned rather than floating so an upgrade is a deliberate change.
+          image: dockerhub.kubekey.local/kube-ai-hub/prometheus-adapter:v0.11.2
+          imagePullPolicy: IfNotPresent
+          args:
+            # Where the rules above are mounted. The adapter exits immediately without
+            # this flag ("no metrics discovery configuration file specified"), which
+            # surfaces as a pod that runs but never becomes ready.
+            - --config=/etc/adapter/config.yaml
+            - --cert-dir=/tmp/cert
+            - --secure-port=6443
+            - --prometheus-url=http://prometheus-operated.kubesphere-monitoring-system.svc:9090
+            - --metrics-relist-interval=1m
+            - --v=2
+          ports:
+            - name: https
+              containerPort: 6443
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: 200m, memory: 256Mi}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/adapter
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+          livenessProbe:
+            httpGet: {path: /livez, port: https, scheme: HTTPS}
+            initialDelaySeconds: 30
+            periodSeconds: 30
+          readinessProbe:
+            httpGet: {path: /readyz, port: https, scheme: HTTPS}
+            initialDelaySeconds: 30
+            periodSeconds: 30
+      volumes:
+        - name: config
+          configMap:
+            name: prometheus-adapter
+        # The adapter writes a self-signed serving certificate here on start. An
+        # `emptyDir` keeps that out of the image and survives a container restart.
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: prometheus-adapter
+  namespace: kubesphere-monitoring-system
+  labels:
+    app.kubernetes.io/name: prometheus-adapter
+    app.kubernetes.io/component: gpu-monitoring
+spec:
+  ports:
+    - name: https
+      port: 443
+      targetPort: https
+  selector:
+    app.kubernetes.io/name: prometheus-adapter
+---
+# Registering the group is what makes `kubectl get --raw /apis/custom.metrics.k8s.io/...`
+# answer at all. `insecureSkipTLSVerify` is set because the adapter serves a certificate it
+# generated itself; the apiserver would otherwise refuse to talk to it.
+apiVersion: apiregistration.k8s.io/v1
+kind: APIService
+metadata:
+  name: v1beta1.custom.metrics.k8s.io
+  labels:
+    app.kubernetes.io/name: prometheus-adapter
+    app.kubernetes.io/component: gpu-monitoring
+spec:
+  service:
+    name: prometheus-adapter
+    namespace: kubesphere-monitoring-system
+    port: 443
+  group: custom.metrics.k8s.io
+  version: v1beta1
+  insecureSkipTLSVerify: true
+  groupPriorityMinimum: 100
+  versionPriority: 100

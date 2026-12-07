@@ -21,3 +21,27 @@
   shell: >
     {{ bin_dir }}/kubectl apply -f {{ kubesphere_dir }}/prometheus/gpu --force
   when: monitoring.gpu is defined and monitoring.gpu.enabled | default(false) | bool
+
+# HPA cannot read a GPU metric without this: `type: Pods` metrics are served by
+# `v1beta1.custom.metrics.k8s.io`, which nothing else on the cluster provides.
+# Installed alongside the GPU rules because the two GPU metrics it exposes are the ones
+# those rules record — enabling GPU monitoring without the adapter leaves autoscaling
+# unable to use them.
+- name: Monitoring | Installing prometheus-adapter for GPU autoscaling
+  shell: >
+    {{ bin_dir }}/kubectl apply -f {{ kubesphere_dir }}/gpu-monitoring/prometheus-adapter.yaml --force
+  when: monitoring.gpu is defined and monitoring.gpu.enabled | default(false) | bool
+
+# The APIService is what makes the group reachable; waiting for it here turns a silent
+# "HPA never scales" into a failed install that says which object is not ready. It is
+# allowed to fail the run on purpose: without the group registered, every GPU autoscaler
+# on the cluster reports `ScalingActive=False` and nothing else points at the cause.
+- name: Monitoring | Waiting for prometheus-adapter to register custom.metrics
+  shell: >
+    {{ bin_dir }}/kubectl wait --for=condition=Available
+    apiservice/v1beta1.custom.metrics.k8s.io --timeout=180s
+  register: adapter_ready
+  retries: 3
+  delay: 20
+  until: adapter_ready.rc == 0
+  when: monitoring.gpu is defined and monitoring.gpu.enabled | default(false) | bool
