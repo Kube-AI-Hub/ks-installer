@@ -58,10 +58,15 @@ configPathmc: "/root/.mc/"
 extraArgs: []
 
 service:
-  type: ClusterIP
+  ## NodePort, not ClusterIP: the host-side JuiceFS mount runs in the node's
+  ## network namespace and reaches Services by address. A ClusterIP works until
+  ## the Service is recreated, at which point the API server hands out a new one
+  ## and anything holding the old address silently starts failing — a node IP
+  ## and a pinned NodePort do not move.
+  type: NodePort
   port: 9000
   # nodePort is only used when type is NodePort.
-  nodePort: ""
+  nodePort: "30900"
   annotations: {}
 
 ## Serve the S3 API over TLS. Off by default: the API is only reachable inside

@@ -100,6 +100,9 @@ CACHE_SIZE=""
 DRY_RUN="false"
 UNINSTALL="false"
 NO_START="false"
+# Address of this node, used to reach a NodePort Service. Empty means look it up
+# from the Node object.
+NODE_IP=""
 
 log()  { printf '%s\n' "$*"; }
 warn() { printf '%s\n' "$*" >&2; }
@@ -145,6 +148,9 @@ Options:
                             before turning it on.
   --fuse-conf <file>        Where the mount records that non-root users may enter
                             it (default /etc/fuse.conf). Created if missing.
+  --node-ip <ip>            This node's address, used to reach a NodePort
+                            Service. Defaults to the InternalIP of the Node
+                            matching this hostname.
   --no-start                Write the configuration but do not start the unit.
   --uninstall               Stop and remove the unit and its configuration. The
                             data in the volume is not touched, and neither is
@@ -218,6 +224,23 @@ read_volume_secret() {
   done
 }
 
+# Address of the node this script runs on.
+#
+# A NodePort Service is reachable on any node: using this node's own InternalIP
+# keeps the mount independent of which node the API server picked for the
+# Service. --node-ip overrides the lookup for hosts whose hostname does not
+# match their Node name.
+this_node_ip() {
+  if [ -n "$NODE_IP" ]; then
+    printf '%s' "$NODE_IP"
+    return 0
+  fi
+  local node
+  node=$(hostname -s 2>/dev/null || hostname)
+  "$KUBECTL" get node "$node" \
+    -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}' 2>/dev/null | head -n 1 || true
+}
+
 # Replace the Service name in a URL with its ClusterIP.
 #
 # The container shares the host's network namespace, so it reaches cluster
@@ -258,6 +281,30 @@ resolve_cluster_host() {
   case "$rest" in
     *.*) ns="${rest%%.*}" ;;
   esac
+
+  # A NodePort Service is addressed through this node's own IP and the pinned
+  # port. The ClusterIP is stable across pod restarts but not across the Service
+  # being recreated: the API server then hands out a new address, this mount has
+  # no way to notice, and every write keeps going to an address nobody holds.
+  # That is exactly how a host mount can look healthy while its uploads fail.
+  local svc_type node_port node_ip
+  svc_type=$("$KUBECTL" -n "$ns" get svc "$service" -o jsonpath='{.spec.type}' 2>/dev/null || true)
+  if [ "$svc_type" = "NodePort" ]; then
+    local port_num="${port#:}"
+    node_port=""
+    if [ -n "$port_num" ]; then
+      node_port=$("$KUBECTL" -n "$ns" get svc "$service" \
+        -o "jsonpath={.spec.ports[?(@.port==${port_num})].nodePort}" 2>/dev/null || true)
+    fi
+    [ -n "$node_port" ] || node_port=$("$KUBECTL" -n "$ns" get svc "$service" \
+      -o jsonpath='{.spec.ports[0].nodePort}' 2>/dev/null || true)
+    node_ip=$(this_node_ip)
+    if [ -n "$node_port" ] && [ -n "$node_ip" ]; then
+      printf '%s' "${url/"$host_port"/"${node_ip}:${node_port}"}"
+      return 0
+    fi
+    warn "Service ${ns}/${service} is NodePort but no node address or nodePort was found; falling back to ClusterIP"
+  fi
 
   local ip
   ip=$("$KUBECTL" -n "$ns" get svc "$service" -o jsonpath='{.spec.clusterIP}' 2>/dev/null || true)
@@ -617,6 +664,7 @@ while [ $# -gt 0 ]; do
     --pvc)                PVC="${2:-}"; shift 2 ;;
     --secret)             SECRET_NAME="${2:-}"; shift 2 ;;
     --namespace)          NAMESPACE="${2:-}"; shift 2 ;;
+    --node-ip)            NODE_IP="${2:-}"; shift 2 ;;
     --image)              IMAGE="${2:-}"; shift 2 ;;
     --free-space-ratio)   FREE_SPACE_RATIO="${2:-}"; shift 2 ;;
     --cache-eviction)     CACHE_EVICTION="${2:-}"; shift 2 ;;

@@ -194,3 +194,24 @@ tests:
       - equal:
           path: spec.ports[0].port
           value: 9000
+
+  - it: exposes the client service as a NodePort so the host mount has a fixed address
+    template: service.yaml
+    documentIndex: 1
+    asserts:
+      - equal:
+          path: spec.type
+          value: NodePort
+      - equal:
+          path: spec.ports[0].nodePort
+          value: 30900
+
+  - it: still allows an explicit ClusterIP
+    template: service.yaml
+    documentIndex: 1
+    set:
+      service.type: ClusterIP
+    asserts:
+      - equal:
+          path: spec.type
+          value: ClusterIP

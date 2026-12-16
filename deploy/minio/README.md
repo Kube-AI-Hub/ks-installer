@@ -125,6 +125,14 @@ MinIO is reachable in-cluster at `ks-minio.kubesphere-system.svc:9000`. Use that
 address for `common.s3.endpoint` in `cluster-configuration.yaml` and for
 `global.objectStore.external.endpoint` in `csghub-charts`.
 
+The client Service is a **NodePort** by default (`service.nodePort: 30900`), so it
+is also reachable from the nodes at `<node-ip>:30900`. The host-side JuiceFS mount
+uses that: it runs in the node's network namespace, and a ClusterIP is only
+stable until the Service is recreated — at which point the mount keeps writing to
+an address nobody holds. Pin the port with `--node-port`, or pass
+`--service-type ClusterIP` for a deployment that never mounts the volume on a
+host.
+
 ### Buckets
 
 `--buckets` defaults to `jfs,pg-backup`, which is what the storage foundation

@@ -123,6 +123,11 @@ Options:
                                Defaults to no prefix.
   --image-tag <tag>            MinIO server tag. Defaults to the chart's.
   --buckets <b1,b2,...>        Buckets to create (default jfs,pg-backup).
+  --service-type <type>        Client Service type, NodePort or ClusterIP
+                               (default NodePort).
+  --node-port <port>           Service nodePort when the type is NodePort
+                               (default 30900). The host-side JuiceFS mount
+                               connects through this port.
   --storage-nodes <n1,n2,...>  Pin MinIO to these nodes via nodeSelector.
   --storage-node-label <k>     Node label key for placement
                                (default node-role.kubernetes.io/storage).
@@ -247,6 +252,8 @@ install_minio() {
   local image_registry=""
   local image_tag=""
   local buckets="jfs,pg-backup"
+  local service_type="NodePort"
+  local node_port="30900"
   local storage_nodes=""
   local node_label="node-role.kubernetes.io/storage"
   local node_taint="storage=true:NoSchedule"
@@ -266,6 +273,8 @@ install_minio() {
       --image-registry)      image_registry="${2:-}"; shift 2 ;;
       --image-tag)           image_tag="${2:-}"; shift 2 ;;
       --buckets)             buckets="${2:-}"; shift 2 ;;
+      --service-type)        service_type="${2:-}"; shift 2 ;;
+      --node-port)           node_port="${2:-}"; shift 2 ;;
       --storage-nodes)       storage_nodes="${2:-}"; shift 2 ;;
       --storage-node-label)  node_label="${2:-}"; shift 2 ;;
       --storage-node-taint)  node_taint="${2:-}"; shift 2 ;;
@@ -301,7 +310,13 @@ install_minio() {
     --set "volumesPerServer=${vps}"
     --set "persistence.storageClass=${storage_class}"
     --set "persistence.size=${volume_size}"
+    --set "service.type=${service_type}"
   )
+  # With NodePort the host mount has to know where to connect, so pin the port
+  # rather than letting the API server pick a random one on every install.
+  if [ "$service_type" = "NodePort" ] && [ -n "$node_port" ]; then
+    set_args+=(--set "service.nodePort=${node_port}")
+  fi
 
   if [ -n "$image_registry" ]; then
     # One prefix for both the server and the job image keeps a site's mirror
