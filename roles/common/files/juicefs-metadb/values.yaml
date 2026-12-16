@@ -59,7 +59,14 @@ parameters:
   shared_buffers: "512MB"
 
 service:
+  ## NodePort for the same reason as MinIO's client Service: the host-side
+  ## JuiceFS mount resolves the database to an address once and writes it into
+  ## its env file. A ClusterIP changes when the Service is recreated, and the
+  ## mount would then fail to open the volume with no hint why.
+  type: NodePort
   port: 5432
+  # Only used when type is NodePort.
+  nodePort: "30432"
 
 persistence:
   enabled: true

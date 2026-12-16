@@ -31,11 +31,14 @@ metadata:
   labels:
     {{- include "juicefs-metadb.labels" . | nindent 4 }}
 spec:
-  type: ClusterIP
+  type: {{ default "NodePort" .Values.service.type }}
   ports:
     - name: postgres
       port: {{ .Values.service.port }}
       targetPort: postgres
       protocol: TCP
+      {{- if and (eq .Values.service.type "NodePort") .Values.service.nodePort }}
+      nodePort: {{ .Values.service.nodePort }}
+      {{- end }}
   selector:
     {{- include "juicefs-metadb.selectorLabels" . | nindent 4 }}

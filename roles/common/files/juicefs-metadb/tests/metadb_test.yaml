@@ -150,7 +150,7 @@ tests:
           path: spec.clusterIP
           value: None
 
-  - it: exposes the database on the configured port
+  - it: exposes the database on a NodePort so the host mount has a fixed address
     template: service.yaml
     documentSelector:
       path: metadata.name
@@ -158,13 +158,28 @@ tests:
     asserts:
       - equal:
           path: spec.type
-          value: ClusterIP
+          value: NodePort
+      - equal:
+          path: spec.ports[0].nodePort
+          value: 30432
       - equal:
           path: spec.ports[0].port
           value: 5432
       - equal:
           path: spec.ports[0].name
           value: postgres
+
+  - it: still allows an explicit ClusterIP
+    template: service.yaml
+    documentSelector:
+      path: metadata.name
+      value: juicefs-metadb
+    set:
+      service.type: ClusterIP
+    asserts:
+      - equal:
+          path: spec.type
+          value: ClusterIP
 
   ## ------------------------------------------------------------------
   ## Backup
